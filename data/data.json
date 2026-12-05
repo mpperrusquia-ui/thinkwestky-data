@@ -1,10 +1,10 @@
 {
-  "generated": "2026-11-05T19:32:09Z",
+  "generated": "2026-12-05T19:54:44Z",
   "metrics": {
     "fulton.employed": {
-      "value": 2434,
+      "value": 2427,
       "unit": "persons",
-      "period": "2026-09",
+      "period": "2026-10",
       "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
       "source_url": "https://www.bls.gov/lau/",
       "stale": false,
@@ -13,9 +13,9 @@
       "note": "preliminary"
     },
     "fulton.labor_force": {
-      "value": 2560,
+      "value": 2554,
       "unit": "persons",
-      "period": "2026-09",
+      "period": "2026-10",
       "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
       "source_url": "https://www.bls.gov/lau/",
       "stale": false,
@@ -104,9 +104,9 @@
       "series": "B17001_002E / B17001_001E"
     },
     "fulton.unemployed": {
-      "value": 126,
+      "value": 127,
       "unit": "persons",
-      "period": "2026-09",
+      "period": "2026-10",
       "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
       "source_url": "https://www.bls.gov/lau/",
       "stale": false,
@@ -115,9 +115,9 @@
       "note": "preliminary"
     },
     "fulton.unemployment_rate": {
-      "value": 4.9,
+      "value": 5,
       "unit": "percent",
-      "period": "2026-09",
+      "period": "2026-10",
       "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
       "source_url": "https://www.bls.gov/lau/",
       "stale": false,
@@ -186,9 +186,9 @@
       "series": "LAUCN210750000000003"
     },
     "hickman.employed": {
-      "value": 1755,
+      "value": 1777,
       "unit": "persons",
-      "period": "2026-09",
+      "period": "2026-10",
       "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
       "source_url": "https://www.bls.gov/lau/",
       "stale": false,
@@ -197,9 +197,9 @@
       "note": "preliminary"
     },
     "hickman.labor_force": {
-      "value": 1844,
+      "value": 1861,
       "unit": "persons",
-      "period": "2026-09",
+      "period": "2026-10",
       "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
       "source_url": "https://www.bls.gov/lau/",
       "stale": false,
@@ -288,9 +288,9 @@
       "series": "B17001_002E / B17001_001E"
     },
     "hickman.unemployed": {
-      "value": 89,
+      "value": 84,
       "unit": "persons",
-      "period": "2026-09",
+      "period": "2026-10",
       "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
       "source_url": "https://www.bls.gov/lau/",
       "stale": false,
@@ -299,9 +299,9 @@
       "note": "preliminary"
     },
     "hickman.unemployment_rate": {
-      "value": 4.8,
+      "value": 4.5,
       "unit": "percent",
-      "period": "2026-09",
+      "period": "2026-10",
       "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
       "source_url": "https://www.bls.gov/lau/",
       "stale": false,
