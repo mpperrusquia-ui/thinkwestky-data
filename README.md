@@ -15,6 +15,7 @@ It can be installed as an app on a phone ("Add to Home Screen") and works offlin
 - **Live URL:** <https://mpperrusquia-ui.github.io/thinkwestky-data/> (moves to `https://data.thinkwestky.org` once DNS is set up)
 - **Hosting:** GitHub Pages (free), published automatically from this repository
 - **Cost:** $0. No server, no database, no paid services.
+- **Full documentation:** [docs/ThinkWestKYupdate.md](docs/ThinkWestKYupdate.md) covers data sources, validation rules, the data format, operations, and project history in detail. This README is the short handover guide.
 
 ---
 
@@ -68,6 +69,7 @@ Urban/NCES                                                     │
 | `scripts/make-icons.js` | Regenerates the app icons |
 | `.github/workflows/refresh.yml` | The monthly schedule |
 | `.github/workflows/pages.yml` | Publishes the site to GitHub Pages on every change |
+| `docs/ThinkWestKYupdate.md` | Full project documentation |
 | `sw.js`, `manifest.webmanifest` | Offline and install support |
 
 ---
