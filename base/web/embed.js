@@ -72,7 +72,7 @@
       const px = Math.ceil(h);
       if (px === entry.lastHeight) return;
       entry.lastHeight = px;
-      entry.iframe.style.height = `${px}px`;
+      entry.iframe.style.setProperty('height', `${px}px`, 'important');
       return;
     }
 
@@ -101,9 +101,12 @@
     if (targetId && targetId !== BUILD_ID) return;
     if (el.getAttribute('data-county-data-mounted') === '1') return;
     el.setAttribute('data-county-data-mounted', '1');
-    if (typeof getComputedStyle === 'function' && getComputedStyle(el).display === 'inline') {
-      el.style.display = 'block';
-    }
+    el.style.setProperty('display', 'block', 'important');
+    if (!el.style.width) el.style.setProperty('width', '100%', 'important');
+    el.style.setProperty('max-width', '100%', 'important');
+    el.style.setProperty('min-width', '0', 'important');
+    el.style.setProperty('flex', '1 1 auto', 'important');
+    el.style.setProperty('box-sizing', 'border-box', 'important');
 
     const rawSection = (el.getAttribute('data-section') || '').trim();
     const url = new URL(embedBase.href);
@@ -113,18 +116,24 @@
     const iframe = document.createElement('iframe');
     iframe.src = url.href;
     iframe.title = sectionLabel ? `${DEFAULT_TITLE} — ${sectionLabel}` : DEFAULT_TITLE;
-    // Set styles via CSSOM so strict host CSP style-src 'self' works without unsafe-inline.
-    iframe.style.display = 'block';
-    iframe.style.width = '100%';
-    iframe.style.maxWidth = '100%';
-    iframe.style.minWidth = '0';
-    iframe.style.height = '260px';
-    iframe.style.border = '0';
-    iframe.style.margin = '0';
-    iframe.style.padding = '0';
-    iframe.style.boxSizing = 'border-box';
-    iframe.style.background = 'transparent';
-    iframe.style.overflow = 'hidden';
+    // Set styles via CSSOM with !important so partner rules cannot cut off, squeeze, or misplace
+    // the embed, while still working under strict host CSP style-src 'self' without unsafe-inline.
+    iframe.style.setProperty('display', 'block', 'important');
+    iframe.style.setProperty('position', 'static', 'important');
+    iframe.style.setProperty('float', 'none', 'important');
+    iframe.style.setProperty('width', '100%', 'important');
+    iframe.style.setProperty('max-width', '100%', 'important');
+    iframe.style.setProperty('min-width', '0', 'important');
+    iframe.style.setProperty('height', '260px', 'important');
+    iframe.style.setProperty('min-height', '0', 'important');
+    iframe.style.setProperty('max-height', 'none', 'important');
+    iframe.style.setProperty('border', '0', 'important');
+    iframe.style.setProperty('margin', '0', 'important');
+    iframe.style.setProperty('padding', '0', 'important');
+    iframe.style.setProperty('box-sizing', 'border-box', 'important');
+    iframe.style.setProperty('background', 'transparent', 'important');
+    iframe.style.setProperty('overflow', 'hidden', 'important');
+    iframe.style.setProperty('vertical-align', 'bottom', 'important');
 
     el.textContent = '';
     el.appendChild(iframe);

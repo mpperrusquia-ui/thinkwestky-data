@@ -1847,3 +1847,64 @@ test('E2: internal embed links scroll partner page on real click and Enter (cros
     });
   });
 });
+
+test('E3: hostile partner styles (max-height, !important height/padding, position:absolute, min-height, flex row, all:unset !important) cannot cut off, squeeze, or misplace embed', async () => {
+  const cssCases = [
+    { id: 'max-height', css: 'iframe { max-height: 400px; }' },
+    { id: 'height-imp', css: 'iframe { height: 300px !important; }' },
+    { id: 'padding-imp', css: 'iframe { padding: 20px !important; }' },
+    { id: 'pos-abs', css: 'iframe { position: absolute; top: 0; left: 0; }' },
+    { id: 'min-height', css: 'iframe { min-height: 3000px; }' },
+    { id: 'flex-row', css: '.wrap-box { display: flex; width: 1000px; }', flex: true },
+    { id: 'all-unset-imp', css: '* { all: unset !important; } head, style, script, meta { display: none !important; } body { display: block !important; width: 1000px !important; }' },
+  ];
+
+  await withTestBrowser(makeStaticHandler(), async ({ baseUrl: edpUrl, cdp, sessionId, evalPage, navigate, setViewport, exceptions, consoleErrors }) => {
+    await withPartnerSite((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      const u = new URL(req.url, 'http://localhost');
+      const key = u.searchParams.get('case') || 'max-height';
+      const item = cssCases.find((c) => c.id === key) || cssCases[0];
+      res.end(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>
+        body { margin: 0; width: 1000px; }
+        ${item.css}
+      </style></head><body>
+        <div class="wrap-box"><div id="slot" data-county-data="thinkwestky" data-section="workforce"></div></div>
+        <p id="below" style="display:block;margin:0;height:40px;">Text below embed</p>
+        <script src="${edpUrl}/embed/v1/embed.js" async></script>
+      </body></html>`);
+    }, async (partnerUrl) => {
+      await setViewport(1280, 900, false);
+      for (const item of cssCases) {
+        await navigate(`${partnerUrl}/?case=${item.id}`, 1000);
+        await waitForIframeHeights(evalPage, 1);
+        const host = await evalPage(`(() => {
+          const f = document.querySelector('#slot iframe');
+          const fr = f.getBoundingClientRect();
+          const br = document.getElementById('below').getBoundingClientRect();
+          const cs = getComputedStyle(f);
+          return {
+            width: Math.round(fr.width),
+            height: Math.round(fr.height),
+            bottom: Math.round(fr.bottom),
+            belowTop: Math.round(br.top),
+            position: cs.position,
+            paddingTop: parseFloat(cs.paddingTop),
+          };
+        })()`);
+        const inner = await evalInCrossSiteFrame(cdp, sessionId, (u) => u.startsWith(`${edpUrl}/embed/v1/`), `({
+          scrollH: document.documentElement.scrollHeight,
+          clientH: document.documentElement.clientHeight,
+        })`);
+        assert.ok(host.width >= 980, `${item.id}: embed was squeezed to ${host.width}px (expected ~1000px)`);
+        assert.ok(host.height >= 700 && host.height <= 1300, `${item.id}: wrong iframe height ${host.height}px`);
+        assert.ok(inner.scrollH <= inner.clientH + 2, `${item.id}: inner scrollbar (${inner.scrollH} > ${inner.clientH})`);
+        assert.equal(host.position, 'static', `${item.id}: iframe position was ${host.position}`);
+        assert.equal(host.paddingTop, 0, `${item.id}: iframe padding leaked (${host.paddingTop}px)`);
+        assert.ok(host.belowTop >= host.bottom - 1, `${item.id}: iframe overlapped text below (${host.belowTop} < ${host.bottom})`);
+      }
+      assert.deepEqual(exceptions, []);
+      assert.deepEqual(consoleErrors, []);
+    });
+  });
+});
