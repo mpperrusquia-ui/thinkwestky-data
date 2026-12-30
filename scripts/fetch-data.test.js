@@ -1257,7 +1257,11 @@ test('3A keys: runRefresh requires API keys only for sources enabled in config',
   const dir = mkdtempSync(path.join(os.tmpdir(), 'twky-keys-'));
   try {
     // 1. Schools-only build succeeds with ZERO API keys
-    const schoolsOnly = { ...sampleCfg, sources: { bls_laus: false, census_acs: false, ccd_schools: true } };
+    const schoolsOnly = {
+      ...sampleCfg,
+      sources: { bls_laus: false, census_acs: false, ccd_schools: true },
+      sections: ['schools'],
+    };
     const rSchools = await runRefresh({
       config: schoolsOnly,
       dataFile: path.join(dir, 'schools.json'),
@@ -1275,7 +1279,12 @@ test('3A keys: runRefresh requires API keys only for sources enabled in config',
     assert.equal(rSchools.exitCode, 0, 'Schools-only build must not require BLS or Census API keys');
 
     // 2. BLS-only build requires BLS_API_KEY and NOT CENSUS_API_KEY
-    const blsOnly = { ...sampleCfg, sources: { bls_laus: true, census_acs: false, ccd_schools: false }, school_districts: [] };
+    const blsOnly = {
+      ...sampleCfg,
+      sources: { bls_laus: true, census_acs: false, ccd_schools: false },
+      sections: ['workforce', 'history'],
+      school_districts: [],
+    };
     const rBlsMissing = await runRefresh({
       config: blsOnly,
       dataFile: path.join(dir, 'bls.json'),
@@ -1558,4 +1567,122 @@ test('S2: resolveCensusVars enforces exact anchored label and concept checks for
     /Census:/,
     'Expected resolveCensusVars to reject mutated pct_bachelors_or_higher',
   );
+});
+
+test('S4: validateConfig rejects shared/reserved keys, unknown settings at every level, state/FIPS mismatches, section/source mismatches, dangling anchors, unsafe file paths, and unsafe font weight', () => {
+  const sampleCfg = JSON.parse(readFileSync(path.join(ROOT, 'builds', 'sample', 'config.json'), 'utf8'));
+  const edpRaw = JSON.parse(readFileSync(new URL('./fixtures/config-2026-12-30.json', import.meta.url), 'utf8'));
+  assert.deepEqual(validateConfig(sampleCfg), []);
+  assert.deepEqual(validateConfig(edpRaw), []);
+
+  const cases = [
+    ['county/comparison shared key', {
+      ...sampleCfg,
+      counties: [{ key: 'us', name: 'Union County', short_name: 'Union Co.', state: 'XX', fips: '99001' }],
+    }, /comparisons\[1\]\.key.*collides|shared|duplicate/i],
+    ['reserved county key schools', {
+      ...sampleCfg,
+      counties: [{ key: 'schools', name: 'Schools County', state: 'XX', fips: '99001' }],
+    }, /counties\[0\]\.key:.*reserved/i],
+    ['reserved county key lma', {
+      ...sampleCfg,
+      counties: [{ key: 'lma', name: 'LMA County', state: 'XX', fips: '99001' }],
+    }, /counties\[0\]\.key:.*reserved/i],
+    ['reserved comparison key lma', {
+      ...sampleCfg,
+      comparisons: [{ key: 'lma', name: 'LMA', series: 'SAMPLE_X' }],
+    }, /comparisons\[0\]\.key:.*reserved/i],
+    ['misspelled top-level key comparisions', {
+      ...sampleCfg,
+      comparisions: [],
+    }, /comparisions: unknown/i],
+    ['unknown nested key in page', {
+      ...sampleCfg,
+      page: { ...sampleCfg.page, subtitel: 'typo' },
+    }, /page\.subtitel: unknown/i],
+    ['unknown nested key in county', {
+      ...sampleCfg,
+      counties: [{ ...sampleCfg.counties[0], extra_field: 1 }],
+    }, /counties\[0\]\.extra_field: unknown/i],
+    ['unknown nested key in theme', {
+      ...sampleCfg,
+      theme: { accent: '#112233', bad_color_key: '#000000' },
+    }, /theme\.bad_color_key: unknown/i],
+    ['unknown nested key in comparison', {
+      ...sampleCfg,
+      comparisons: [{ ...sampleCfg.comparisons[0], bogus: true }],
+    }, /comparisons\[0\]\.bogus: unknown/i],
+    ['unknown nested key in school_district', {
+      ...sampleCfg,
+      school_districts: [{ ...sampleCfg.school_districts[0], bogus: true }],
+    }, /school_districts\[0\]\.bogus: unknown/i],
+    ['unknown nested key in files', {
+      ...sampleCfg,
+      files: { data: 'data/data.json', extra: 'x.json' },
+    }, /files\.extra: unknown/i],
+    ['unknown nested key in header', {
+      ...sampleCfg,
+      header: { enabled: false, extra: 1 },
+    }, /header\.extra: unknown/i],
+    ['unknown nested key in contact', {
+      ...sampleCfg,
+      contact: { email: 'a@example.org', fax: '555-0100' },
+    }, /contact\.fax: unknown/i],
+    ['school district state_fips 47 with KY leaid 2102100', {
+      ...edpRaw,
+      school_districts: [{ key: 'd1', name: 'District 1', county: 'Test', state: 'TN', state_fips: '47', leaid: '2102100' }],
+    }, /school_districts\[0\]\.leaid.*state_fips/i],
+    ['school district state TN with state_fips 21', {
+      ...edpRaw,
+      school_districts: [{ key: 'd1', name: 'District 1', county: 'Test', state: 'TN', state_fips: '21', leaid: '2102100' }],
+    }, /school_districts\[0\]\.state_fips.*state "TN"/i],
+    ['county state TN with KY FIPS 21075', {
+      ...edpRaw,
+      counties: [{ key: 'c1', name: 'Test County', state: 'TN', fips: '21075' }],
+    }, /counties\[0\]\.fips.*state "TN"/i],
+    ['schools section shown while ccd_schools source is off', {
+      ...sampleCfg,
+      sources: { bls_laus: true, census_acs: true, ccd_schools: false },
+      sections: ['workforce', 'history', 'demographics', 'schools'],
+    }, /sections.*schools.*sources\.ccd_schools/i],
+    ['demographics section shown while census_acs source is off', {
+      ...sampleCfg,
+      sources: { bls_laus: true, census_acs: false, ccd_schools: true },
+      sections: ['workforce', 'demographics'],
+    }, /sections.*demographics.*sources\.census_acs/i],
+    ['header Contact button to #contact with no contact section', {
+      ...sampleCfg,
+      header: { enabled: true, action: { label: 'Contact us', href: '#contact' } },
+      sections: ['workforce', 'history', 'demographics', 'schools'],
+    }, /header\.action\.href.*#contact/i],
+    ['header Contact button to #contact when contact section listed without contact block', {
+      ...sampleCfg,
+      header: { enabled: true, action: { label: 'Contact us', href: '#contact' } },
+      sections: ['workforce', 'contact'],
+    }, /header\.action\.href.*#contact/i],
+    ['files.data escaping build folder', {
+      ...sampleCfg,
+      files: { data: '../../etc/passwd' },
+    }, /files\.data: must stay inside/i],
+    ['files.overrides absolute path', {
+      ...sampleCfg,
+      files: { overrides: '/etc/passwd' },
+    }, /files\.overrides: must stay inside/i],
+    ['theme.heading_font.weight CSS injection', {
+      ...sampleCfg,
+      theme: {
+        heading_font: { family: 'Custom', file: 'assets/font.woff2', weight: '400; } body { display: none' },
+      },
+    }, /theme\.heading_font\.weight/i],
+    ['comparisons dash injection', {
+      ...sampleCfg,
+      comparisons: [{ key: 'st', name: 'State', series: 'S1', dash: '6 4" onclick="alert(1)' }],
+    }, /comparisons\[0\]\.dash/i],
+  ];
+
+  for (const [label, cfg, pattern] of cases) {
+    const errs = validateConfig(cfg);
+    assert.ok(errs.length > 0, `S4 (${label}): expected validation failure, got none`);
+    assert.ok(errs.some((e) => pattern.test(e)), `S4 (${label}): expected ${pattern}, got ${JSON.stringify(errs)}`);
+  }
 });
