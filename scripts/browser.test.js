@@ -10,6 +10,8 @@ import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const FIXTURE_DATA_PATH = path.join(ROOT, 'scripts/fixtures/data-2026-12-05.json');
+const FIXTURE_DATA = fs.readFileSync(FIXTURE_DATA_PATH, 'utf8');
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -184,7 +186,7 @@ async function withTestBrowser(handler, fn) {
 
 function makeStaticHandler({
   prefix = '',
-  getData,
+  getData = () => ({ body: FIXTURE_DATA }),
   isOffline = () => false,
   overrideFile,
   headersFor = () => ({}),
@@ -314,7 +316,7 @@ test('N2: activating sw.js does not delete another project caches on the same or
 });
 
 function makeV2Data() {
-  const obj = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/data.json'), 'utf8'));
+  const obj = JSON.parse(FIXTURE_DATA);
   obj.generated = '2027-01-05T12:00:00Z';
   obj.metrics['fulton.labor_force'].value = 2777;
   obj.metrics['fulton.labor_force'].period = '2026-11';
@@ -328,7 +330,7 @@ function makeV2Data() {
 }
 
 test('H1: returning visitor receives updated data.json in a real browser', async () => {
-  const v1 = fs.readFileSync(path.join(ROOT, 'data/data.json'), 'utf8');
+  const v1 = FIXTURE_DATA;
   const v2 = makeV2Data();
   let payload = v1;
 
@@ -386,7 +388,7 @@ test('H2: opening offline immediately after a single online visit renders all fi
 });
 
 test('M1: captive-portal 200 OK HTML does not poison cache or wipe loaded figures, and app.js keeps data on failed reload', async () => {
-  const v1 = fs.readFileSync(path.join(ROOT, 'data/data.json'), 'utf8');
+  const v1 = FIXTURE_DATA;
   const v2 = makeV2Data();
   let reply = { status: 200, contentType: 'application/json; charset=utf-8', body: v1 };
 

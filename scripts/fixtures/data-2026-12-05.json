@@ -1,0 +1,583 @@
+{
+  "generated": "2026-12-05T19:54:44Z",
+  "metrics": {
+    "fulton.employed": {
+      "value": 2427,
+      "unit": "persons",
+      "period": "2026-10",
+      "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
+      "source_url": "https://www.bls.gov/lau/",
+      "stale": false,
+      "dataset": "bls",
+      "series": "LAUCN210750000000005",
+      "note": "preliminary"
+    },
+    "fulton.labor_force": {
+      "value": 2554,
+      "unit": "persons",
+      "period": "2026-10",
+      "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
+      "source_url": "https://www.bls.gov/lau/",
+      "stale": false,
+      "dataset": "bls",
+      "series": "LAUCN210750000000006",
+      "note": "preliminary"
+    },
+    "fulton.median_age": {
+      "value": 40.9,
+      "unit": "years",
+      "period": "2020-2024",
+      "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
+      "source_url": "https://api.census.gov/data/2024/acs/acs5",
+      "stale": false,
+      "dataset": "census",
+      "series": "B01002_001E"
+    },
+    "fulton.median_home_value": {
+      "value": 79100,
+      "unit": "dollars",
+      "period": "2020-2024",
+      "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
+      "source_url": "https://api.census.gov/data/2024/acs/acs5",
+      "stale": false,
+      "dataset": "census",
+      "series": "B25077_001E"
+    },
+    "fulton.median_household_income": {
+      "value": 38217,
+      "unit": "dollars",
+      "period": "2020-2024",
+      "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
+      "source_url": "https://api.census.gov/data/2024/acs/acs5",
+      "stale": false,
+      "dataset": "census",
+      "series": "B19013_001E"
+    },
+    "fulton.pct_bachelors_or_higher": {
+      "value": 16.1,
+      "unit": "percent",
+      "period": "2020-2024",
+      "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
+      "source_url": "https://api.census.gov/data/2024/acs/acs5",
+      "stale": false,
+      "dataset": "census",
+      "series": "S1501_C02_015E"
+    },
+    "fulton.pct_hs_or_higher": {
+      "value": 85.9,
+      "unit": "percent",
+      "period": "2020-2024",
+      "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
+      "source_url": "https://api.census.gov/data/2024/acs/acs5",
+      "stale": false,
+      "dataset": "census",
+      "series": "S1501_C02_014E"
+    },
+    "fulton.per_capita_income": {
+      "value": 21434,
+      "unit": "dollars",
+      "period": "2020-2024",
+      "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
+      "source_url": "https://api.census.gov/data/2024/acs/acs5",
+      "stale": false,
+      "dataset": "census",
+      "series": "B19301_001E"
+    },
+    "fulton.population": {
+      "value": 6409,
+      "unit": "persons",
+      "period": "2020-2024",
+      "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
+      "source_url": "https://api.census.gov/data/2024/acs/acs5",
+      "stale": false,
+      "dataset": "census",
+      "series": "B01003_001E"
+    },
+    "fulton.poverty_rate": {
+      "value": 22.6,
+      "unit": "percent",
+      "period": "2020-2024",
+      "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
+      "source_url": "https://api.census.gov/data/2024/acs/acs5",
+      "stale": false,
+      "dataset": "census",
+      "series": "B17001_002E / B17001_001E"
+    },
+    "fulton.unemployed": {
+      "value": 127,
+      "unit": "persons",
+      "period": "2026-10",
+      "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
+      "source_url": "https://www.bls.gov/lau/",
+      "stale": false,
+      "dataset": "bls",
+      "series": "LAUCN210750000000004",
+      "note": "preliminary"
+    },
+    "fulton.unemployment_rate": {
+      "value": 5,
+      "unit": "percent",
+      "period": "2026-10",
+      "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
+      "source_url": "https://www.bls.gov/lau/",
+      "stale": false,
+      "dataset": "bls",
+      "series": "LAUCN210750000000003",
+      "note": "preliminary"
+    },
+    "fulton.unemployment_rate_annual.2020": {
+      "value": 5.6,
+      "unit": "percent",
+      "period": "2020",
+      "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
+      "source_url": "https://www.bls.gov/lau/",
+      "stale": false,
+      "dataset": "bls",
+      "series": "LAUCN210750000000003"
+    },
+    "fulton.unemployment_rate_annual.2021": {
+      "value": 4.5,
+      "unit": "percent",
+      "period": "2021",
+      "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
+      "source_url": "https://www.bls.gov/lau/",
+      "stale": false,
+      "dataset": "bls",
+      "series": "LAUCN210750000000003"
+    },
+    "fulton.unemployment_rate_annual.2022": {
+      "value": 4.1,
+      "unit": "percent",
+      "period": "2022",
+      "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
+      "source_url": "https://www.bls.gov/lau/",
+      "stale": false,
+      "dataset": "bls",
+      "series": "LAUCN210750000000003"
+    },
+    "fulton.unemployment_rate_annual.2023": {
+      "value": 4.5,
+      "unit": "percent",
+      "period": "2023",
+      "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
+      "source_url": "https://www.bls.gov/lau/",
+      "stale": false,
+      "dataset": "bls",
+      "series": "LAUCN210750000000003"
+    },
+    "fulton.unemployment_rate_annual.2024": {
+      "value": 5,
+      "unit": "percent",
+      "period": "2024",
+      "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
+      "source_url": "https://www.bls.gov/lau/",
+      "stale": false,
+      "dataset": "bls",
+      "series": "LAUCN210750000000003"
+    },
+    "fulton.unemployment_rate_annual.2025": {
+      "value": 4.8,
+      "unit": "percent",
+      "period": "2025",
+      "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
+      "source_url": "https://www.bls.gov/lau/",
+      "stale": false,
+      "dataset": "bls",
+      "series": "LAUCN210750000000003"
+    },
+    "hickman.employed": {
+      "value": 1777,
+      "unit": "persons",
+      "period": "2026-10",
+      "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
+      "source_url": "https://www.bls.gov/lau/",
+      "stale": false,
+      "dataset": "bls",
+      "series": "LAUCN211050000000005",
+      "note": "preliminary"
+    },
+    "hickman.labor_force": {
+      "value": 1861,
+      "unit": "persons",
+      "period": "2026-10",
+      "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
+      "source_url": "https://www.bls.gov/lau/",
+      "stale": false,
+      "dataset": "bls",
+      "series": "LAUCN211050000000006",
+      "note": "preliminary"
+    },
+    "hickman.median_age": {
+      "value": 45.2,
+      "unit": "years",
+      "period": "2020-2024",
+      "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
+      "source_url": "https://api.census.gov/data/2024/acs/acs5",
+      "stale": false,
+      "dataset": "census",
+      "series": "B01002_001E"
+    },
+    "hickman.median_home_value": {
+      "value": 115700,
+      "unit": "dollars",
+      "period": "2020-2024",
+      "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
+      "source_url": "https://api.census.gov/data/2024/acs/acs5",
+      "stale": false,
+      "dataset": "census",
+      "series": "B25077_001E"
+    },
+    "hickman.median_household_income": {
+      "value": 60867,
+      "unit": "dollars",
+      "period": "2020-2024",
+      "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
+      "source_url": "https://api.census.gov/data/2024/acs/acs5",
+      "stale": false,
+      "dataset": "census",
+      "series": "B19013_001E"
+    },
+    "hickman.pct_bachelors_or_higher": {
+      "value": 15.1,
+      "unit": "percent",
+      "period": "2020-2024",
+      "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
+      "source_url": "https://api.census.gov/data/2024/acs/acs5",
+      "stale": false,
+      "dataset": "census",
+      "series": "S1501_C02_015E"
+    },
+    "hickman.pct_hs_or_higher": {
+      "value": 85.6,
+      "unit": "percent",
+      "period": "2020-2024",
+      "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
+      "source_url": "https://api.census.gov/data/2024/acs/acs5",
+      "stale": false,
+      "dataset": "census",
+      "series": "S1501_C02_014E"
+    },
+    "hickman.per_capita_income": {
+      "value": 32313,
+      "unit": "dollars",
+      "period": "2020-2024",
+      "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
+      "source_url": "https://api.census.gov/data/2024/acs/acs5",
+      "stale": false,
+      "dataset": "census",
+      "series": "B19301_001E"
+    },
+    "hickman.population": {
+      "value": 4439,
+      "unit": "persons",
+      "period": "2020-2024",
+      "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
+      "source_url": "https://api.census.gov/data/2024/acs/acs5",
+      "stale": false,
+      "dataset": "census",
+      "series": "B01003_001E"
+    },
+    "hickman.poverty_rate": {
+      "value": 20.5,
+      "unit": "percent",
+      "period": "2020-2024",
+      "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
+      "source_url": "https://api.census.gov/data/2024/acs/acs5",
+      "stale": false,
+      "dataset": "census",
+      "series": "B17001_002E / B17001_001E"
+    },
+    "hickman.unemployed": {
+      "value": 84,
+      "unit": "persons",
+      "period": "2026-10",
+      "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
+      "source_url": "https://www.bls.gov/lau/",
+      "stale": false,
+      "dataset": "bls",
+      "series": "LAUCN211050000000004",
+      "note": "preliminary"
+    },
+    "hickman.unemployment_rate": {
+      "value": 4.5,
+      "unit": "percent",
+      "period": "2026-10",
+      "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
+      "source_url": "https://www.bls.gov/lau/",
+      "stale": false,
+      "dataset": "bls",
+      "series": "LAUCN211050000000003",
+      "note": "preliminary"
+    },
+    "hickman.unemployment_rate_annual.2020": {
+      "value": 5.1,
+      "unit": "percent",
+      "period": "2020",
+      "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
+      "source_url": "https://www.bls.gov/lau/",
+      "stale": false,
+      "dataset": "bls",
+      "series": "LAUCN211050000000003"
+    },
+    "hickman.unemployment_rate_annual.2021": {
+      "value": 4.1,
+      "unit": "percent",
+      "period": "2021",
+      "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
+      "source_url": "https://www.bls.gov/lau/",
+      "stale": false,
+      "dataset": "bls",
+      "series": "LAUCN211050000000003"
+    },
+    "hickman.unemployment_rate_annual.2022": {
+      "value": 4.1,
+      "unit": "percent",
+      "period": "2022",
+      "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
+      "source_url": "https://www.bls.gov/lau/",
+      "stale": false,
+      "dataset": "bls",
+      "series": "LAUCN211050000000003"
+    },
+    "hickman.unemployment_rate_annual.2023": {
+      "value": 4.3,
+      "unit": "percent",
+      "period": "2023",
+      "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
+      "source_url": "https://www.bls.gov/lau/",
+      "stale": false,
+      "dataset": "bls",
+      "series": "LAUCN211050000000003"
+    },
+    "hickman.unemployment_rate_annual.2024": {
+      "value": 4.8,
+      "unit": "percent",
+      "period": "2024",
+      "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
+      "source_url": "https://www.bls.gov/lau/",
+      "stale": false,
+      "dataset": "bls",
+      "series": "LAUCN211050000000003"
+    },
+    "hickman.unemployment_rate_annual.2025": {
+      "value": 4.5,
+      "unit": "percent",
+      "period": "2025",
+      "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
+      "source_url": "https://www.bls.gov/lau/",
+      "stale": false,
+      "dataset": "bls",
+      "series": "LAUCN211050000000003"
+    },
+    "kentucky.unemployment_rate_annual.2020": {
+      "value": 6.5,
+      "unit": "percent",
+      "period": "2020",
+      "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
+      "source_url": "https://www.bls.gov/lau/",
+      "stale": false,
+      "dataset": "bls",
+      "series": "LAUST210000000000003"
+    },
+    "kentucky.unemployment_rate_annual.2021": {
+      "value": 4.4,
+      "unit": "percent",
+      "period": "2021",
+      "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
+      "source_url": "https://www.bls.gov/lau/",
+      "stale": false,
+      "dataset": "bls",
+      "series": "LAUST210000000000003"
+    },
+    "kentucky.unemployment_rate_annual.2022": {
+      "value": 4,
+      "unit": "percent",
+      "period": "2022",
+      "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
+      "source_url": "https://www.bls.gov/lau/",
+      "stale": false,
+      "dataset": "bls",
+      "series": "LAUST210000000000003"
+    },
+    "kentucky.unemployment_rate_annual.2023": {
+      "value": 4.2,
+      "unit": "percent",
+      "period": "2023",
+      "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
+      "source_url": "https://www.bls.gov/lau/",
+      "stale": false,
+      "dataset": "bls",
+      "series": "LAUST210000000000003"
+    },
+    "kentucky.unemployment_rate_annual.2024": {
+      "value": 4.8,
+      "unit": "percent",
+      "period": "2024",
+      "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
+      "source_url": "https://www.bls.gov/lau/",
+      "stale": false,
+      "dataset": "bls",
+      "series": "LAUST210000000000003"
+    },
+    "kentucky.unemployment_rate_annual.2025": {
+      "value": 4.6,
+      "unit": "percent",
+      "period": "2025",
+      "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
+      "source_url": "https://www.bls.gov/lau/",
+      "stale": false,
+      "dataset": "bls",
+      "series": "LAUST210000000000003"
+    },
+    "schools.fulton_county.enrollment": {
+      "value": 611,
+      "unit": "students",
+      "period": "2024-25",
+      "source": "NCES Common Core of Data, via Urban Institute Education Data Portal",
+      "source_url": "https://educationdata.urban.org/documentation/school-districts.html",
+      "stale": false,
+      "dataset": "schools",
+      "series": "enrollment"
+    },
+    "schools.fulton_county.student_teacher_ratio": {
+      "value": 13.6,
+      "unit": "ratio",
+      "period": "2024-25",
+      "source": "NCES Common Core of Data, via Urban Institute Education Data Portal",
+      "source_url": "https://educationdata.urban.org/documentation/school-districts.html",
+      "stale": false,
+      "dataset": "schools",
+      "series": "enrollment / teachers_total_fte"
+    },
+    "schools.fulton_county.teachers_fte": {
+      "value": 45,
+      "unit": "fte",
+      "period": "2024-25",
+      "source": "NCES Common Core of Data, via Urban Institute Education Data Portal",
+      "source_url": "https://educationdata.urban.org/documentation/school-districts.html",
+      "stale": false,
+      "dataset": "schools",
+      "series": "teachers_total_fte"
+    },
+    "schools.fulton_independent.enrollment": {
+      "value": 293,
+      "unit": "students",
+      "period": "2024-25",
+      "source": "NCES Common Core of Data, via Urban Institute Education Data Portal",
+      "source_url": "https://educationdata.urban.org/documentation/school-districts.html",
+      "stale": false,
+      "dataset": "schools",
+      "series": "enrollment"
+    },
+    "schools.fulton_independent.student_teacher_ratio": {
+      "value": 16.3,
+      "unit": "ratio",
+      "period": "2024-25",
+      "source": "NCES Common Core of Data, via Urban Institute Education Data Portal",
+      "source_url": "https://educationdata.urban.org/documentation/school-districts.html",
+      "stale": false,
+      "dataset": "schools",
+      "series": "enrollment / teachers_total_fte"
+    },
+    "schools.fulton_independent.teachers_fte": {
+      "value": 18,
+      "unit": "fte",
+      "period": "2024-25",
+      "source": "NCES Common Core of Data, via Urban Institute Education Data Portal",
+      "source_url": "https://educationdata.urban.org/documentation/school-districts.html",
+      "stale": false,
+      "dataset": "schools",
+      "series": "teachers_total_fte"
+    },
+    "schools.hickman_county.enrollment": {
+      "value": 759,
+      "unit": "students",
+      "period": "2024-25",
+      "source": "NCES Common Core of Data, via Urban Institute Education Data Portal",
+      "source_url": "https://educationdata.urban.org/documentation/school-districts.html",
+      "stale": false,
+      "dataset": "schools",
+      "series": "enrollment"
+    },
+    "schools.hickman_county.student_teacher_ratio": {
+      "value": 13.8,
+      "unit": "ratio",
+      "period": "2024-25",
+      "source": "NCES Common Core of Data, via Urban Institute Education Data Portal",
+      "source_url": "https://educationdata.urban.org/documentation/school-districts.html",
+      "stale": false,
+      "dataset": "schools",
+      "series": "enrollment / teachers_total_fte"
+    },
+    "schools.hickman_county.teachers_fte": {
+      "value": 55,
+      "unit": "fte",
+      "period": "2024-25",
+      "source": "NCES Common Core of Data, via Urban Institute Education Data Portal",
+      "source_url": "https://educationdata.urban.org/documentation/school-districts.html",
+      "stale": false,
+      "dataset": "schools",
+      "series": "teachers_total_fte"
+    },
+    "us.unemployment_rate_annual.2020": {
+      "value": 8.1,
+      "unit": "percent",
+      "period": "2020",
+      "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
+      "source_url": "https://www.bls.gov/lau/",
+      "stale": false,
+      "dataset": "bls",
+      "series": "LNU04000000"
+    },
+    "us.unemployment_rate_annual.2021": {
+      "value": 5.3,
+      "unit": "percent",
+      "period": "2021",
+      "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
+      "source_url": "https://www.bls.gov/lau/",
+      "stale": false,
+      "dataset": "bls",
+      "series": "LNU04000000"
+    },
+    "us.unemployment_rate_annual.2022": {
+      "value": 3.6,
+      "unit": "percent",
+      "period": "2022",
+      "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
+      "source_url": "https://www.bls.gov/lau/",
+      "stale": false,
+      "dataset": "bls",
+      "series": "LNU04000000"
+    },
+    "us.unemployment_rate_annual.2023": {
+      "value": 3.6,
+      "unit": "percent",
+      "period": "2023",
+      "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
+      "source_url": "https://www.bls.gov/lau/",
+      "stale": false,
+      "dataset": "bls",
+      "series": "LNU04000000"
+    },
+    "us.unemployment_rate_annual.2024": {
+      "value": 4,
+      "unit": "percent",
+      "period": "2024",
+      "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
+      "source_url": "https://www.bls.gov/lau/",
+      "stale": false,
+      "dataset": "bls",
+      "series": "LNU04000000"
+    },
+    "us.unemployment_rate_annual.2025": {
+      "value": 4.3,
+      "unit": "percent",
+      "period": "2025",
+      "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
+      "source_url": "https://www.bls.gov/lau/",
+      "stale": false,
+      "dataset": "bls",
+      "series": "LNU04000000"
+    }
+  }
+}

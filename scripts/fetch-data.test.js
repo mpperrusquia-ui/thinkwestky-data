@@ -115,16 +115,37 @@ test('school year label and ratio', () => {
 
 // ---------------------------------------------------------------- baseline lock-in tests
 
-test('baseline: data/data.json has 57 fresh metrics that pass sanityCheck', () => {
+function validateLiveData(doc) {
+  assert.ok(doc && typeof doc === 'object' && !Array.isArray(doc), 'data.json must be a JSON object');
+  assert.equal(typeof doc.generated, 'string', 'data.json must have a generated timestamp');
+  assert.ok(!Number.isNaN(Date.parse(doc.generated)), `Invalid generated timestamp: ${doc.generated}`);
+  assert.ok(doc.metrics && typeof doc.metrics === 'object' && !Array.isArray(doc.metrics), 'data.json must have a metrics object');
+  const entries = Object.entries(doc.metrics);
+  assert.ok(entries.length > 0, 'data.json metrics must not be empty');
+  for (const [k, m] of entries) {
+    assert.ok(m && typeof m === 'object' && !Array.isArray(m), `${k}: metric must be an object`);
+    assert.equal(typeof m.value, 'number', `${k}: value must be a number`);
+    assert.ok(Number.isFinite(m.value), `${k}: value must be finite`);
+    assert.ok(typeof m.unit === 'string' && m.unit.length > 0, `${k}: missing unit`);
+    assert.ok(typeof m.period === 'string' && m.period.length > 0, `${k}: missing period`);
+    assert.ok(typeof m.source === 'string' && m.source.length > 0, `${k}: missing source`);
+    assert.ok(typeof m.source_url === 'string' && m.source_url.length > 0, `${k}: missing source_url`);
+    assert.ok(typeof m.dataset === 'string' && m.dataset.length > 0, `${k}: missing dataset`);
+    assert.equal(typeof m.stale, 'boolean', `${k}: stale must be a boolean`);
+  }
+  assert.deepEqual(sanityCheck(doc.metrics), []);
+}
+
+test('baseline: live data/data.json has valid structure, sources, and passes sanityCheck', () => {
   const current = JSON.parse(readFileSync(new URL('../data/data.json', import.meta.url), 'utf8'));
-  const keys = Object.keys(current.metrics);
-  assert.equal(keys.length, 57);
-  assert.equal(keys.filter((k) => current.metrics[k].stale).length, 0);
-  assert.deepEqual(sanityCheck(current.metrics), []);
+  validateLiveData(current);
 });
 
-test('baseline: recorded two-county inputs reproduce all 57 metrics in data/data.json', () => {
-  const expected = JSON.parse(readFileSync(new URL('../data/data.json', import.meta.url), 'utf8')).metrics;
+test('baseline: recorded two-county inputs reproduce all 57 metrics in the 2026-12-05 fixture', () => {
+  const fixtureFile = JSON.parse(readFileSync(new URL('./fixtures/data-2026-12-05.json', import.meta.url), 'utf8'));
+  const expected = fixtureFile.metrics;
+  assert.equal(Object.keys(expected).length, 57);
+  assert.equal(Object.values(expected).filter((m) => m.stale).length, 0);
   const prelim = (year, period, value) => ({ year, period, value: String(value), footnotes: [{ text: 'Data are preliminary.' }] });
   const annual = (vals) => vals.map((v, i) => obs(String(2020 + i), 'M13', v));
 
@@ -310,4 +331,51 @@ test('H3: refresh.yml scrubs API keys from refresh.log before creating a public 
     'Report failure step must pass API keys in env for log scrubbing');
   assert.ok(reportBlock.includes('replaceAll') && reportBlock.includes('***'),
     'Report failure step must scrub secrets from refresh.log before writing body.md');
+});
+
+test('B1: live data.json validator accepts next-month data and stale-source data, and rejects invalid data', () => {
+  const dec = JSON.parse(readFileSync(new URL('./fixtures/data-2026-12-05.json', import.meta.url), 'utf8'));
+
+  // Ordinary next-month refresh (synthetic January 5, 2027 / 2026-11 BLS figures)
+  const nextMonth = structuredClone(dec);
+  nextMonth.generated = '2027-01-05T18:00:00Z';
+  nextMonth.metrics['fulton.labor_force'].value = 2560;
+  nextMonth.metrics['fulton.labor_force'].period = '2026-11';
+  nextMonth.metrics['fulton.employed'].value = 2437;
+  nextMonth.metrics['fulton.employed'].period = '2026-11';
+  nextMonth.metrics['fulton.unemployed'].value = 123;
+  nextMonth.metrics['fulton.unemployed'].period = '2026-11';
+  nextMonth.metrics['fulton.unemployment_rate'].value = 4.8;
+  nextMonth.metrics['fulton.unemployment_rate'].period = '2026-11';
+  nextMonth.metrics['hickman.labor_force'].value = 1870;
+  nextMonth.metrics['hickman.labor_force'].period = '2026-11';
+  nextMonth.metrics['hickman.employed'].value = 1788;
+  nextMonth.metrics['hickman.employed'].period = '2026-11';
+  nextMonth.metrics['hickman.unemployed'].value = 82;
+  nextMonth.metrics['hickman.unemployed'].period = '2026-11';
+  nextMonth.metrics['hickman.unemployment_rate'].value = 4.4;
+  nextMonth.metrics['hickman.unemployment_rate'].period = '2026-11';
+  validateLiveData(nextMonth);
+
+  // One source marked stale (e.g. schools outage)
+  const withStale = structuredClone(nextMonth);
+  for (const m of Object.values(withStale.metrics)) {
+    if (m.dataset === 'schools') m.stale = true;
+  }
+  validateLiveData(withStale);
+
+  // Still rejects broken structure, missing provenance, or sanityCheck failures
+  const badMissingSource = structuredClone(dec);
+  badMissingSource.metrics['fulton.population'].source = '';
+  assert.throws(() => validateLiveData(badMissingSource), /missing source/);
+
+  const badSanity = structuredClone(dec);
+  badSanity.metrics['fulton.unemployment_rate'].value = 45;
+  assert.throws(() => validateLiveData(badSanity));
+});
+
+test('B1: refresh.yml runs npm run test:unit instead of browser tests', () => {
+  const yml = readFileSync(new URL('../.github/workflows/refresh.yml', import.meta.url), 'utf8');
+  assert.match(yml, /run:\s*npm run test:unit\b/);
+  assert.doesNotMatch(yml, /run:\s*npm test\b/);
 });
