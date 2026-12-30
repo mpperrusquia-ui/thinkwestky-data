@@ -1,8 +1,10 @@
 // Run with: npm test   (no network, no API keys needed)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { buildBlsMetrics, buildCensusMetrics, buildLmaMetrics, buildSchoolMetrics, fetchBls, fetchJson, indexSeries, lausSeriesId, merge, resolveCensusVars, sanityCheck } from './fetch-data.js';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { buildBlsMetrics, buildCensusMetrics, buildLmaMetrics, buildSchoolMetrics, fetchBls, fetchJson, indexSeries, lausSeriesId, merge, resolveCensusVars, runRefresh, sanityCheck } from './fetch-data.js';
 
 const obs = (year, period, value) => ({ year, period, value: String(value), footnotes: [{}] });
 
@@ -571,4 +573,75 @@ test('A4 (M3): blocks NaN/missing labor parts, enforces Census/school limits and
   // config/validation-overrides.json exists and is empty by default
   const cfg = JSON.parse(readFileSync(new URL('../config/validation-overrides.json', import.meta.url), 'utf8'));
   assert.deepEqual(cfg.overrides, []);
+});
+
+test('A5 (M2): per-source validation isolates a failing source as stale, publishes healthy sources with exit 2, and exits 1 when nothing valid can be written', async () => {
+  const decFile = JSON.parse(readFileSync(new URL('./fixtures/data-2026-12-05.json', import.meta.url), 'utf8'));
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'twky-a5-'));
+  try {
+    const dataFile = path.join(dir, 'data.json');
+    const lmaFile = path.join(dir, 'lma.json');
+    const overridesFile = path.join(dir, 'overrides.json');
+    writeFileSync(dataFile, JSON.stringify(decFile, null, 2));
+    writeFileSync(lmaFile, JSON.stringify({ confirmed: false, counties: [] }));
+    writeFileSync(overridesFile, JSON.stringify({ overrides: [] }));
+
+    // Fresh BLS (2026-11), fresh Census, BAD Schools (ratio 50 fails sanityCheck)
+    const freshBls = Object.fromEntries(Object.entries(decFile.metrics).filter(([, m]) => m.dataset === 'bls').map(([k, m]) => [k, { ...m }]));
+    freshBls['fulton.labor_force'].value = 2560;
+    freshBls['fulton.labor_force'].period = '2026-11';
+    freshBls['fulton.employed'].value = 2437;
+    freshBls['fulton.employed'].period = '2026-11';
+    freshBls['fulton.unemployed'].value = 123;
+    freshBls['fulton.unemployed'].period = '2026-11';
+    freshBls['fulton.unemployment_rate'].value = 4.8;
+    freshBls['fulton.unemployment_rate'].period = '2026-11';
+    const freshCensus = Object.fromEntries(Object.entries(decFile.metrics).filter(([, m]) => m.dataset === 'census').map(([k, m]) => [k, { ...m }]));
+    const badSchools = {
+      ...buildSchoolMetrics('fulton_county', { year: 2024, enrollment: 500, teachers_total_fte: 10 }), // ratio 50 -> fails 3..40
+    };
+
+    const res = await runRefresh({
+      dataFile,
+      lmaFile,
+      overridesFile,
+      env: { BLS_API_KEY: 'k1', CENSUS_API_KEY: 'k2' },
+      now: new Date('2027-01-05T18:00:00Z'),
+      fetchers: {
+        bls: async () => freshBls,
+        census: async () => freshCensus,
+        schools: async () => badSchools,
+      },
+      log: () => {},
+      error: () => {},
+    });
+
+    assert.equal(res.exitCode, 2, 'Expected exit 2 when one source fails sanityCheck while healthy sources publish');
+    const saved = JSON.parse(readFileSync(dataFile, 'utf8'));
+    assert.equal(saved.metrics['fulton.labor_force'].value, 2560, 'Healthy BLS update must be written');
+    assert.equal(saved.metrics['fulton.labor_force'].stale, false);
+    assert.equal(saved.metrics['schools.fulton_county.student_teacher_ratio'].value, 13.6, 'Bad school ratio must not be written');
+    assert.equal(saved.metrics['schools.fulton_county.student_teacher_ratio'].stale, true, 'Failed source keeps old values marked stale');
+
+    // When nothing valid can be written (empty prior data + all sources fail), exit 1 and write nothing
+    const emptyDataFile = path.join(dir, 'empty-data.json');
+    const resEmpty = await runRefresh({
+      dataFile: emptyDataFile,
+      lmaFile,
+      overridesFile,
+      env: { BLS_API_KEY: 'k1', CENSUS_API_KEY: 'k2' },
+      now: new Date('2027-01-05T18:00:00Z'),
+      fetchers: {
+        bls: async () => { throw new Error('down'); },
+        census: async () => { throw new Error('down'); },
+        schools: async () => badSchools,
+      },
+      log: () => {},
+      error: () => {},
+    });
+    assert.equal(resEmpty.exitCode, 1, 'Expected exit 1 when nothing valid can be written');
+    assert.equal(resEmpty.wrote, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

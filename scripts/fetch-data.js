@@ -5,12 +5,13 @@
 // Education Data API), validates every number, and rewrites data/data.json.
 //
 // Rules (see README.md):
-//   - If a source fails, its previous values are kept and marked stale: true.
-//   - If a sanity check fails, nothing is written and the run exits 1.
-//   - data.json is only rewritten when a metric actually changed.
+//   - Each source is fetched and validated independently. If a source fails to
+//     download OR fails its sanity checks, its previous values are kept and
+//     marked stale: true, while healthy sources still publish.
+//   - Exit 1 only for a missing API key or when nothing valid can be written.
 //
 // Exit codes: 0 = all sources fresh, 1 = hard failure (nothing written),
-//             2 = partial (written, but at least one source is stale).
+//             2 = partial (written, but at least one source failed and is stale).
 
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -613,78 +614,108 @@ export function merge(previous, fresh, failedDatasets) {
 
 // ---------------------------------------------------------------- main
 
-async function main() {
-  loadDotEnv();
-  const missing = ['BLS_API_KEY', 'CENSUS_API_KEY'].filter((k) => !process.env[k]);
+export async function runRefresh({
+  dataFile = DATA_FILE,
+  lmaFile = LMA_FILE,
+  overridesFile = OVERRIDES_FILE,
+  env = process.env,
+  now = new Date(),
+  fetchers,
+  log = console.log,
+  error = console.error,
+} = {}) {
+  const missing = ['BLS_API_KEY', 'CENSUS_API_KEY'].filter((k) => !env[k]);
   if (missing.length) {
-    console.error(`ERROR: ${missing.join(' and ')} ${missing.length > 1 ? 'are' : 'is'} not set.`);
-    console.error('In GitHub Actions, add them as repository secrets. Locally, copy .env.example to .env and fill them in.');
-    process.exit(1);
+    error(`ERROR: ${missing.join(' and ')} ${missing.length > 1 ? 'are' : 'is'} not set.`);
+    error('In GitHub Actions, add them as repository secrets. Locally, copy .env.example to .env and fill them in.');
+    return { exitCode: 1, wrote: false, errors: ['missing API key'] };
   }
 
-  const previousFile = existsSync(DATA_FILE) ? JSON.parse(readFileSync(DATA_FILE, 'utf8')) : { metrics: {} };
+  const previousFile = existsSync(dataFile) ? JSON.parse(readFileSync(dataFile, 'utf8')) : { metrics: {} };
   const previous = previousFile.metrics || {};
-  const lma = existsSync(LMA_FILE) ? JSON.parse(readFileSync(LMA_FILE, 'utf8')) : { confirmed: false, counties: [] };
+  const lma = existsSync(lmaFile) ? JSON.parse(readFileSync(lmaFile, 'utf8')) : { confirmed: false, counties: [] };
   const lmaEnabled = lma.confirmed === true && lma.counties?.length > 0;
+  const overrides = loadOverrides(overridesFile);
+
+  const thisYear = now.getUTCFullYear();
+  const countySeries = Object.values(COUNTIES).flatMap((c) =>
+    Object.values(MEASURES).map((m) => lausSeriesId(c.fips, m.code)),
+  );
+  const sources = fetchers || {
+    bls: async () => buildBlsMetrics(await fetchBls([...countySeries, KY_RATE_SERIES, US_RATE_SERIES], env.BLS_API_KEY, thisYear - 8, thisYear)),
+    bls_lma: async () => {
+      const ids = lma.counties.flatMap((c) => [lausSeriesId(c.fips, '06'), lausSeriesId(c.fips, '04')]);
+      return buildLmaMetrics(await fetchBls(ids, env.BLS_API_KEY, thisYear - 1, thisYear), lma);
+    },
+    census: () => fetchCensus(env.CENSUS_API_KEY),
+    schools: () => fetchSchools(thisYear),
+  };
 
   const fresh = {};
   const failed = new Set();
   const errors = [];
   const run = async (dataset, fn) => {
     try {
-      Object.assign(fresh, await fn());
-      console.log(`ok     ${dataset}`);
+      const batch = await fn();
+      const prevForDataset = Object.fromEntries(
+        Object.entries(previous).filter(([, m]) => m.dataset === dataset),
+      );
+      const problems = sanityCheck(batch, prevForDataset, { overrides, now });
+      if (problems.length) {
+        failed.add(dataset);
+        for (const p of problems) {
+          const msg = redactSecrets(`${dataset} validation: ${p}`);
+          errors.push(msg);
+          error(`FAILED ${msg}`);
+        }
+        return;
+      }
+      Object.assign(fresh, batch);
+      log(`ok     ${dataset}`);
     } catch (err) {
       const msg = redactSecrets(err.message);
       failed.add(dataset);
       errors.push(`${dataset}: ${msg}`);
-      console.error(`FAILED ${dataset}: ${msg}`);
+      error(`FAILED ${dataset}: ${msg}`);
     }
   };
 
-  const thisYear = new Date().getUTCFullYear();
-  const countySeries = Object.values(COUNTIES).flatMap((c) =>
-    Object.values(MEASURES).map((m) => lausSeriesId(c.fips, m.code)),
-  );
-  let blsRaw;
-  await run('bls', async () => {
-    blsRaw = await fetchBls([...countySeries, KY_RATE_SERIES, US_RATE_SERIES], process.env.BLS_API_KEY, thisYear - 8, thisYear);
-    return buildBlsMetrics(blsRaw);
-  });
-  if (lmaEnabled) {
-    await run('bls_lma', async () => {
-      const ids = lma.counties.flatMap((c) => [lausSeriesId(c.fips, '06'), lausSeriesId(c.fips, '04')]);
-      return buildLmaMetrics(await fetchBls(ids, process.env.BLS_API_KEY, thisYear - 1, thisYear), lma);
-    });
-  }
-  await run('census', () => fetchCensus(process.env.CENSUS_API_KEY));
-  await run('schools', fetchSchools);
+  await run('bls', sources.bls);
+  if (lmaEnabled && sources.bls_lma) await run('bls_lma', sources.bls_lma);
+  await run('census', sources.census);
+  await run('schools', sources.schools);
 
   const metrics = merge(previous, fresh, failed);
   // Drop LMA figures entirely if the area is not (or no longer) confirmed.
   if (!lmaEnabled) for (const k of Object.keys(metrics)) if (k.startsWith('lma.')) delete metrics[k];
 
-  const overrides = loadOverrides();
-  const problems = sanityCheck(fresh, previous, { overrides });
-  if (problems.length) {
-    console.error('\nSanity check failed. data.json was NOT written:');
-    for (const p of problems) console.error(`  - ${p}`);
-    process.exit(1);
+  if (Object.keys(metrics).length === 0) {
+    error('\nNo valid metrics available. data.json was NOT written.');
+    return { exitCode: 1, wrote: false, errors };
   }
 
+  let wrote = false;
   if (JSON.stringify(metrics) === JSON.stringify(previous)) {
-    console.log('\nNo changes; data.json left as is.');
+    log('\nNo changes; data.json left as is.');
   } else {
-    const out = { generated: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'), metrics };
-    writeFileSync(DATA_FILE, `${JSON.stringify(out, null, 2)}\n`);
-    console.log(`\nWrote ${Object.keys(metrics).length} metrics to data/data.json`);
+    const out = { generated: now.toISOString().replace(/\.\d{3}Z$/, 'Z'), metrics };
+    writeFileSync(dataFile, `${JSON.stringify(out, null, 2)}\n`);
+    wrote = true;
+    log(`\nWrote ${Object.keys(metrics).length} metrics to data/data.json`);
   }
 
   if (errors.length) {
-    console.error(`\n${errors.length} source(s) failed; previous values kept and marked stale:`);
-    for (const e of errors) console.error(`  - ${e}`);
-    process.exit(2);
+    error(`\n${errors.length} source problem(s); previous values kept and marked stale:`);
+    for (const e of errors) error(`  - ${e}`);
+    return { exitCode: 2, wrote, errors, metrics };
   }
+  return { exitCode: 0, wrote, errors, metrics };
+}
+
+async function main() {
+  loadDotEnv();
+  const res = await runRefresh();
+  if (res.exitCode) process.exit(res.exitCode);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
