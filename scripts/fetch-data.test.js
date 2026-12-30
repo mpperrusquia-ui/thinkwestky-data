@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { buildBlsMetrics, buildCensusMetrics, buildLmaMetrics, buildSchoolMetrics, fetchBls, indexSeries, lausSeriesId, merge, resolveCensusVars, sanityCheck } from './fetch-data.js';
+import { buildBlsMetrics, buildCensusMetrics, buildLmaMetrics, buildSchoolMetrics, fetchBls, fetchJson, indexSeries, lausSeriesId, merge, resolveCensusVars, sanityCheck } from './fetch-data.js';
 
 const obs = (year, period, value) => ({ year, period, value: String(value), footnotes: [{}] });
 
@@ -238,4 +238,76 @@ test('N1: fetchBls still rejects "does not exist" and empty series fail buildBls
     globalThis.fetch = origFetch;
     console.warn = origWarn;
   }
+});
+
+test('H3: fetchBls redacts actual API key echoed in BLS error messages ("The key:XXXX")', async () => {
+  const secret = 'FAKE_BLS_SECRET_987654321';
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    status: 'REQUEST_NOT_PROCESSED',
+    message: [
+      `Request could not be serviced, as the key:${secret} is not valid.`,
+      `The key:${secret}`,
+    ],
+  }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+
+  try {
+    let err;
+    try {
+      await fetchBls(['LAUCN210750000000003'], secret, 2020, 2026);
+    } catch (e) {
+      err = e;
+    }
+    assert.ok(err, 'Expected fetchBls to throw');
+    assert.ok(!err.message.includes(secret), `Secret leaked in error: ${err.message}`);
+    assert.ok(err.message.includes('***'), `Expected redaction marker in: ${err.message}`);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('H3: fetchJson redacts secrets in redirect Location headers and thrown network errors', async () => {
+  const secret = 'FAKE_CENSUS_SECRET_123456';
+  const origFetch = globalThis.fetch;
+  const origEnv = process.env.CENSUS_API_KEY;
+  process.env.CENSUS_API_KEY = secret;
+  try {
+    globalThis.fetch = async () => new Response('', {
+      status: 302,
+      headers: { location: `https://api.census.gov/missing?key=${secret}` },
+    });
+    let err1;
+    try {
+      await fetchJson(`https://api.census.gov/data?key=${secret}`, { retries: 0 });
+    } catch (e) {
+      err1 = e;
+    }
+    assert.ok(err1);
+    assert.ok(!err1.message.includes(secret), `Secret leaked in redirect error: ${err1.message}`);
+
+    globalThis.fetch = async () => {
+      throw new Error(`connect failed for https://api.census.gov/data?token=${secret}`);
+    };
+    let err2;
+    try {
+      await fetchJson(`https://api.census.gov/data?key=${secret}`, { retries: 0 });
+    } catch (e) {
+      err2 = e;
+    }
+    assert.ok(err2);
+    assert.ok(!err2.message.includes(secret), `Secret leaked in network error: ${err2.message}`);
+  } finally {
+    globalThis.fetch = origFetch;
+    if (origEnv === undefined) delete process.env.CENSUS_API_KEY;
+    else process.env.CENSUS_API_KEY = origEnv;
+  }
+});
+
+test('H3: refresh.yml scrubs API keys from refresh.log before creating a public issue', () => {
+  const yml = readFileSync(new URL('../.github/workflows/refresh.yml', import.meta.url), 'utf8');
+  const reportBlock = yml.slice(yml.indexOf('Report failure in a GitHub issue'));
+  assert.ok(reportBlock.includes('BLS_API_KEY') && reportBlock.includes('CENSUS_API_KEY'),
+    'Report failure step must pass API keys in env for log scrubbing');
+  assert.ok(reportBlock.includes('replaceAll') && reportBlock.includes('***'),
+    'Report failure step must scrub secrets from refresh.log before writing body.md');
 });

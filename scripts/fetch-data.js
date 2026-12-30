@@ -78,7 +78,7 @@ export function loadDotEnv(file = path.join(ROOT, '.env')) {
   }
 }
 
-async function fetchJson(url, { method = 'GET', body, timeoutMs = 120_000, retries = 2 } = {}) {
+export async function fetchJson(url, { method = 'GET', body, timeoutMs = 120_000, retries = 2 } = {}) {
   let lastErr;
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
@@ -94,7 +94,8 @@ async function fetchJson(url, { method = 'GET', body, timeoutMs = 120_000, retri
         signal: AbortSignal.timeout(timeoutMs),
       });
       if (res.status >= 300 && res.status < 400) {
-        throw new Error(`redirected to ${res.headers.get('location')} (usually a missing or invalid API key)`);
+        const loc = redactSecrets(res.headers.get('location') || '');
+        throw new Error(`redirected to ${loc} (usually a missing or invalid API key)`);
       }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return await res.json();
@@ -103,12 +104,27 @@ async function fetchJson(url, { method = 'GET', body, timeoutMs = 120_000, retri
       if (attempt < retries) await new Promise((r) => setTimeout(r, 5000 * (attempt + 1)));
     }
   }
-  throw new Error(`${redact(url)}: ${lastErr.message}`);
+  throw new Error(redactSecrets(`${url}: ${lastErr.message}`));
 }
 
 const USER_AGENT = 'thinkwestky-data-refresh/1.0 (+https://github.com/mpperrusquia-ui/thinkwestky-data)';
 
-const redact = (url) => url.replace(/([?&]key=)[^&]+/, '$1***');
+export function redactSecrets(text, extraSecrets = []) {
+  let out = String(text ?? '');
+  const secrets = [
+    process.env.BLS_API_KEY,
+    process.env.CENSUS_API_KEY,
+    ...extraSecrets,
+  ].filter((s) => typeof s === 'string' && s.length > 0);
+  for (const s of secrets) {
+    out = out.replaceAll(s, '***');
+    const encoded = encodeURIComponent(s);
+    if (encoded !== s) out = out.replaceAll(encoded, '***');
+  }
+  return out
+    .replace(/([?&](?:key|api_key|registrationkey)=)[^&\s]+/gi, '$1***')
+    .replace(/(\bkey\s*:\s*)[^\s,;'"()]+/gi, '$1***');
+}
 
 const round = (n, d) => Math.round(n * 10 ** d) / 10 ** d;
 
@@ -134,11 +150,13 @@ export async function fetchBls(seriesIds, apiKey, startYear, endYear) {
         registrationkey: apiKey,
       },
     });
-    if (j.status !== 'REQUEST_SUCCEEDED') throw new Error(`BLS: ${j.status} ${(j.message || []).join('; ')}`);
+    if (j.status !== 'REQUEST_SUCCEEDED') {
+      throw new Error(redactSecrets(`BLS: ${j.status} ${(j.message || []).join('; ')}`, [apiKey]));
+    }
     const missing = (j.message || []).filter((m) => /does not exist/i.test(m));
-    if (missing.length) throw new Error(`BLS: ${missing.join('; ')}`);
+    if (missing.length) throw new Error(redactSecrets(`BLS: ${missing.join('; ')}`, [apiKey]));
     for (const m of (j.message || []).filter((msg) => /No Data/i.test(msg))) {
-      console.warn(`warn   BLS: ${m}`);
+      console.warn(redactSecrets(`warn   BLS: ${m}`, [apiKey]));
     }
     for (const s of j.Results.series) out[s.seriesID] = s.data;
   }
@@ -421,9 +439,10 @@ async function main() {
       Object.assign(fresh, await fn());
       console.log(`ok     ${dataset}`);
     } catch (err) {
+      const msg = redactSecrets(err.message);
       failed.add(dataset);
-      errors.push(`${dataset}: ${err.message}`);
-      console.error(`FAILED ${dataset}: ${err.message}`);
+      errors.push(`${dataset}: ${msg}`);
+      console.error(`FAILED ${dataset}: ${msg}`);
     }
   };
 
@@ -473,7 +492,7 @@ async function main() {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main().catch((err) => {
-    console.error(err);
+    console.error(redactSecrets(err?.stack || err?.message || err));
     process.exit(1);
   });
 }
