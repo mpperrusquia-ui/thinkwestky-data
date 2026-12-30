@@ -191,20 +191,25 @@ function renderHtml(config) {
     noscript += ` Contact <a href="mailto:${esc(config.contact.email)}">${esc(config.contact.email)}</a> for current data.`;
   }
 
-  return template
-    .replace('{{TITLE}}', esc(config.page.title))
-    .replace('{{DESCRIPTION}}', esc(config.page.description))
-    .replace('{{THEME_COLOR}}', esc(config.theme.accent))
-    .replace('{{HEAD_LINKS}}', headLinks.length ? `\n${headLinks.join('\n')}` : '')
-    .replace('{{HEADER}}', renderHeader(config.header))
-    .replace('{{SAMPLE_BANNER}}', sampleBanner)
-    .replace('{{HEADING}}', esc(config.page.heading))
-    .replace('{{LEDE}}', esc(config.page.lede))
-    .replace('{{TOC_LINKS}}', tocLinks)
-    .replace('{{SECTIONS}}', sectionBlocks.join('\n\n'))
-    .replace('{{SOURCES_ITEMS}}', sourceItems.join('\n'))
-    .replace('{{BACK_LINK}}', backLink)
-    .replace('{{NOSCRIPT}}', noscript);
+  const replacements = {
+    TITLE: esc(config.page.title),
+    DESCRIPTION: esc(config.page.description),
+    THEME_COLOR: esc(config.theme.accent),
+    HEAD_LINKS: headLinks.length ? `\n${headLinks.join('\n')}` : '',
+    HEADER: renderHeader(config.header),
+    SAMPLE_BANNER: sampleBanner,
+    HEADING: esc(config.page.heading),
+    LEDE: esc(config.page.lede),
+    TOC_LINKS: tocLinks,
+    SECTIONS: sectionBlocks.join('\n\n'),
+    SOURCES_ITEMS: sourceItems.join('\n'),
+    BACK_LINK: backLink,
+    NOSCRIPT: noscript,
+  };
+
+  return template.replace(/\{\{([A-Z0-9_]+)\}\}/g, (match, key) => (
+    Object.prototype.hasOwnProperty.call(replacements, key) ? replacements[key] : match
+  ));
 }
 
 function renderManifest(config) {
@@ -303,11 +308,16 @@ export function buildSite({ buildDir, outDir, dataFile = null }) {
     const version = `v-${hash.digest('hex').slice(0, 12)}`;
     const shellList = ['./', ...shellFiles];
 
-    const swOutput = swTemplate
-      .replace("'__SW_VERSION__'", JSON.stringify(version))
-      .replace("'__SW_PROJECT_ID__'", JSON.stringify(config.id))
-      .replace('__SW_LEGACY_PROJECT_ID__', JSON.stringify(config.legacy_cache_prefix || null))
-      .replace('__SW_SHELL__', JSON.stringify(shellList, null, 2));
+    const swReplacements = {
+      "'__SW_VERSION__'": JSON.stringify(version),
+      "'__SW_PROJECT_ID__'": JSON.stringify(config.id),
+      __SW_LEGACY_PROJECT_ID__: JSON.stringify(config.legacy_cache_prefix || null),
+      __SW_SHELL__: JSON.stringify(shellList, null, 2),
+    };
+    const swOutput = swTemplate.replace(
+      /'__SW_VERSION__'|'__SW_PROJECT_ID__'|__SW_LEGACY_PROJECT_ID__|__SW_SHELL__/g,
+      (token) => swReplacements[token],
+    );
     writeFileSync(path.join(stageDir, 'sw.js'), swOutput);
 
     // Copy data/data.json AFTER hashing so data updates never churn the shell cache version.

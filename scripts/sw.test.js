@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync,
+  cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -649,4 +649,55 @@ test('3A sample build sanity: sample and live EDP builds assemble cleanly withou
   assert.ok(realEdpBuild.files.includes('sw.js'));
   assert.ok(realEdpBuild.files.includes('data/data.json'));
   assert.ok(!realEdpBuild.files.some((f) => f.includes('sites.json')), 'sites.json must never be published');
+});
+
+test("S5: buildSite preserves literal $&, $', $$, and {{SECTIONS}} in page wording and sw.js placeholders", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'twky-s5-'));
+  try {
+    const bCopy = path.join(dir, 'build');
+    cpSync(SAMPLE_BUILD_DIR, bCopy, { recursive: true });
+    mkdirSync(path.join(bCopy, 'assets'), { recursive: true });
+    writeFileSync(path.join(bCopy, 'assets', 'price$$tag.txt'), 'ok');
+
+    const cfgPath = path.join(bCopy, 'config.json');
+    const cfg = JSON.parse(readFileSync(cfgPath, 'utf8'));
+    cfg.page.title = 'Title $& $$ {{HEADING}}';
+    cfg.page.description = "Desc $& $' $$ {{SOURCES_ITEMS}}";
+    cfg.page.heading = "Heading $' $$ {{LEDE}}";
+    cfg.page.lede = "Exact text: $& and $' and $$ and {{SECTIONS}} stay literal.";
+    writeFileSync(cfgPath, JSON.stringify(cfg, null, 2));
+
+    const out = path.join(dir, 'out');
+    buildSite({ buildDir: bCopy, outDir: out });
+    const html = readFileSync(path.join(out, 'index.html'), 'utf8');
+    const sw = readFileSync(path.join(out, 'sw.js'), 'utf8');
+
+    assert.ok(
+      html.includes('<title>Title $&amp; $$ {{HEADING}}</title>'),
+      `Title was corrupted: ${html.match(/<title>[\s\S]*?<\/title>/)?.[0]}`,
+    );
+    assert.ok(
+      html.includes('<meta name="description" content="Desc $&amp; $&#39; $$ {{SOURCES_ITEMS}}">'),
+      `Description was corrupted: ${html.match(/<meta name="description"[^>]*>/)?.[0]}`,
+    );
+    assert.ok(
+      html.includes('<h1>Heading $&#39; $$ {{LEDE}}</h1>'),
+      `Heading was corrupted: ${html.match(/<h1>[\s\S]*?<\/h1>/)?.[0]}`,
+    );
+    assert.ok(
+      html.includes('<p class="lede">Exact text: $&amp; and $&#39; and $$ and {{SECTIONS}} stay literal.</p>'),
+      `Lede was corrupted: ${html.match(/<p class="lede">[\s\S]*?<\/p>/)?.[0]}`,
+    );
+    assert.equal(
+      (html.match(/id="workforce"/g) || []).length,
+      1,
+      'Real workforce section must still appear exactly once',
+    );
+    assert.ok(
+      sw.includes('"assets/price$$tag.txt"'),
+      `sw.js SHELL corrupted $$ in filename: ${sw.match(/const SHELL = \[[\s\S]*?\];/)?.[0]}`,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
