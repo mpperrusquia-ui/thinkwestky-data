@@ -6,6 +6,9 @@
   const DEFAULT_COLORS = ['#2f5fb3', '#e0303c', '#16998a', '#c27c0e', '#7b4fa2', '#2e7d32'];
   const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   const STALE_CHECK_MS = 45 * 24 * 60 * 60 * 1000;
+  const ROOT_EL = document.documentElement;
+  const BASE = ROOT_EL?.dataset?.base || '';
+  const IS_EMBED = ROOT_EL?.dataset?.embed === '1';
 
   let cfg = { counties: [], comparisons: [], school_districts: [], sections: [], chart_colors: DEFAULT_COLORS, csv_prefix: 'county-data', print_source: '' };
   let data = { metrics: {} };
@@ -106,10 +109,11 @@
       }
       return entries.map(([p, t]) => fmtPeriod(p, t)).join(', ');
     };
+    const linkAttrs = IS_EMBED ? ' target="_blank" rel="noopener noreferrer"' : '';
     const parts = [...seen.values()].map((e) => {
       const href = safeUrl(e.url);
       const src = String(e.source ?? '');
-      const label = href ? `<a href="${esc(href)}">${esc(src)}</a>` : esc(src);
+      const label = href ? `<a href="${esc(href)}"${linkAttrs}>${esc(src)}</a>` : esc(src);
       const pText = periodText(e);
       const periodPart = src.includes(pText) ? '' : `, ${esc(pText)}`;
       const notesPart = e.notes.size ? ` (${[...e.notes].map((n) => esc(n)).join(', ')})` : '';
@@ -505,12 +509,76 @@
       const acs = firstCounty ? M(`${firstCounty}.population`) : null;
       acsEl.textContent = acs ? `, ${fmtPeriod(acs.period, inferPeriodType(acs))}` : '';
     }
+    applyEmbedSection();
+    scheduleHeightReport();
+  }
+
+  function applyEmbedSection() {
+    if (!IS_EMBED) return;
+    const wrap = document.querySelector('main > .wrap');
+    if (!wrap) return;
+    const prevErr = document.getElementById('embed-error');
+    if (prevErr) prevErr.remove();
+
+    const toc = document.getElementById('embed-toc');
+    const allSections = [...wrap.querySelectorAll('section[id]')];
+    const hasRegion = Boolean(M('lma.labor_force'));
+    const availableSections = allSections.filter((s) => !(s.id === 'region' && !hasRegion));
+    const availableIds = availableSections.map((s) => s.id);
+
+    const raw = new URLSearchParams(location.search).get('section');
+    const requested = raw != null ? raw.trim() : '';
+    const requestedKey = requested.toLowerCase();
+
+    if (requested) {
+      if (toc) toc.hidden = true;
+      for (const ctaEl of wrap.querySelectorAll('.cta')) ctaEl.hidden = true;
+      if (availableIds.includes(requestedKey)) {
+        for (const s of allSections) s.hidden = s.id !== requestedKey;
+      } else {
+        for (const s of allSections) s.hidden = true;
+        const msg = document.createElement('section');
+        msg.id = 'embed-error';
+        msg.className = 'embed-message';
+        msg.setAttribute('role', 'status');
+        const p = document.createElement('p');
+        p.textContent = availableIds.length
+          ? `The section “${requested}” is not available. Available sections: ${availableIds.join(', ')}.`
+          : `The section “${requested}” is not available.`;
+        msg.appendChild(p);
+        wrap.appendChild(msg);
+      }
+    } else {
+      for (const ctaEl of wrap.querySelectorAll('.cta')) ctaEl.hidden = false;
+      for (const s of allSections) {
+        if (s.id === 'region') s.hidden = !hasRegion;
+        else s.hidden = false;
+      }
+      if (toc) toc.hidden = availableSections.length < 2;
+    }
+  }
+
+  let lastSentHeight = 0;
+  let heightRaf = 0;
+  function reportHeight() {
+    heightRaf = 0;
+    if (!IS_EMBED || !window.parent || window.parent === window) return;
+    const box = document.getElementById('embed-root') || document.body;
+    if (!box) return;
+    const h = Math.ceil(box.getBoundingClientRect().height);
+    if (!Number.isFinite(h) || h <= 0 || h === lastSentHeight) return;
+    lastSentHeight = h;
+    window.parent.postMessage({ type: 'county-data-resize', height: h }, '*');
+  }
+  function scheduleHeightReport() {
+    if (!IS_EMBED || heightRaf) return;
+    heightRaf = requestAnimationFrame(reportHeight);
   }
 
   let configReady = null;
   function loadSiteConfig() {
     if (!configReady) {
-      configReady = fetch('assets/site-config.json')
+      configReady = fetch(`${BASE}assets/site-config.json`)
         .then((r) => (r.ok ? r.json() : null))
         .then((next) => { if (next && typeof next === 'object') cfg = next; })
         .catch(() => {});
@@ -521,7 +589,7 @@
   async function load() {
     await loadSiteConfig();
     try {
-      const res = await fetch('data/data.json', { cache: 'no-cache' });
+      const res = await fetch(`${BASE}data/data.json`, { cache: 'no-cache' });
       if (!res.ok) throw new Error(res.status);
       const next = await res.json();
       if (!next || typeof next !== 'object' || Array.isArray(next)
@@ -544,10 +612,18 @@
   });
 
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+    navigator.serviceWorker.register(`${BASE}sw.js`).catch(() => {});
     navigator.serviceWorker.addEventListener('message', (e) => {
       if (e.data?.type === 'data-updated') load();
     });
+  }
+
+  if (IS_EMBED && typeof ResizeObserver === 'function') {
+    const box = document.getElementById('embed-root') || document.body;
+    if (box) new ResizeObserver(() => scheduleHeightReport()).observe(box);
+  }
+  if (IS_EMBED && document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(() => scheduleHeightReport()).catch(() => {});
   }
 
   window.addEventListener('beforeprint', () => {
@@ -574,6 +650,7 @@
       if (!el) return;
       el.innerHTML = renderHistory() || '';
       wireChart(el, buildSeries(), (s, y) => M(`${s}.unemployment_rate_annual.${y}`));
+      scheduleHeightReport();
     }, 150);
   });
 

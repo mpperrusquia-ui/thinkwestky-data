@@ -248,3 +248,39 @@ tbody tr:last-child th, tbody tr:last-child td { border-bottom: 0; }
     display: block; margin-top: 8px; color: var(--muted);
   }
 }
+
+/* ------------------------------------------------------------ embed mode */
+
+html[data-embed="1"], html[data-embed="1"] body {
+  height: auto;
+  min-height: 0;
+  overflow-x: hidden;
+  scroll-padding-top: 12px;
+}
+html[data-embed="1"] .embed-root {
+  display: flow-root;
+}
+html[data-embed="1"] .wrap {
+  max-width: none;
+  padding: 0 12px;
+}
+html[data-embed="1"] .intro {
+  padding: 12px 0 4px;
+}
+html[data-embed="1"] h1 {
+  font-size: 1.35rem;
+  margin-bottom: .25em;
+}
+html[data-embed="1"] main section {
+  margin: 12px 0;
+}
+html[data-embed="1"] .toc[hidden] {
+  display: none;
+}
+html[data-embed="1"] .site-footer {
+  padding: 14px 0 16px;
+}
+html[data-embed="1"] .embed-message p {
+  margin: 0;
+  color: var(--ink-2);
+}

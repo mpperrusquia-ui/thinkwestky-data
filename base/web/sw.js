@@ -91,8 +91,11 @@ self.addEventListener('fetch', (e) => {
     caches.open(SHELL_CACHE).then((cache) =>
       cache.match(req, { ignoreSearch: true }).then((hit) => {
         if (hit) return hit;
-        return fetch(req).catch(() =>
-          req.mode === 'navigate' ? cache.match(scoped('index.html')) : Response.error());
+        return fetch(req).catch(() => {
+          if (req.mode !== 'navigate') return Response.error();
+          const embedPrefix = new URL('embed/v1/', self.registration.scope).pathname;
+          return cache.match(url.pathname.startsWith(embedPrefix) ? scoped('embed/v1/') : scoped('index.html'));
+        });
       })),
   );
 });

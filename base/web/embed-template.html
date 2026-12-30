@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en" data-embed="1" data-base="../../">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'">
+  <title>{{TITLE}}</title>
+  <meta name="description" content="{{DESCRIPTION}}">
+  <meta name="theme-color" content="{{THEME_COLOR}}">
+  <meta name="color-scheme" content="light">{{HEAD_LINKS}}
+  <link rel="stylesheet" href="../../assets/css/style.css">
+  <link rel="stylesheet" href="../../assets/css/theme.css">
+  <script src="../../assets/js/app.js" defer></script>
+</head>
+<body>
+  <div class="embed-root" id="embed-root">
+    <a class="skip" href="#main">Skip to content</a>{{HEADER}}
+
+    <main id="main">
+      <div class="wrap">
+        <div class="intro">{{SAMPLE_BANNER}}
+          <h1>{{HEADING}}</h1>
+          <p class="updated" id="updated"></p>
+          <p class="stale-notice" id="stale-notice" role="status" hidden></p>
+        </div>
+
+        <nav class="toc" id="embed-toc" aria-label="On this page">
+{{TOC_LINKS}}
+        </nav>
+
+{{SECTIONS}}
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap">
+        <h2>Sources</h2>
+        <ul class="sources">
+{{SOURCES_ITEMS}}
+        </ul>
+        <p class="fine">Figures are refreshed automatically each month. A value marked <span class="stale-tag">Not updated</span> could not be refreshed from its source and shows the last good figure. Public-domain data; please cite the sources above when reusing.</p>
+      </div>
+    </footer>
+
+    <noscript><p class="wrap">{{NOSCRIPT}}</p></noscript>
+  </div>
+</body>
+</html>
