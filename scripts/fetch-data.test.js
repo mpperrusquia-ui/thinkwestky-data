@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { buildBlsMetrics, buildCensusMetrics, buildLmaMetrics, buildSchoolMetrics, fetchBls, fetchJson, fetchSchools, indexSeries, lausSeriesId, merge, resolveCensusVars, runRefresh, sanityCheck } from './fetch-data.js';
@@ -805,6 +806,77 @@ test('B3 (last_checked): writes last_checked on every completed run (exit 0 or 2
     // Also confirm validateLiveData accepts both with and without last_checked and rejects invalid
     validateLiveData(decFile);
     assert.throws(() => validateLiveData({ ...decFile, last_checked: 'not-a-date' }));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('B5 (M12): refresh.yml rebases with retries before pushing, fails on data.json conflict, and never force-pushes', () => {
+  const yml = readFileSync(new URL('../.github/workflows/refresh.yml', import.meta.url), 'utf8');
+  const commitBlock = yml.slice(yml.indexOf('Commit data.json if it changed'), yml.indexOf('\n      - name: Scrub refresh log'));
+  assert.match(commitBlock, /git rebase origin\/main/, 'Must rebase onto origin/main on push rejection');
+  assert.match(commitBlock, /git rebase --abort/, 'Must abort cleanly on rebase conflict');
+  assert.match(commitBlock, /for\s+attempt\s+in\s+1\s+2\s+3/, 'Must retry push a few times');
+  assert.doesNotMatch(commitBlock, /--force|-f\b/, 'Must never force-push');
+
+  // Extract the exact run script and execute it against a real local bare repo for both race cases
+  const runMatch = commitBlock.match(/run:\s*\|\n([\s\S]+)$/);
+  assert.ok(runMatch, 'Expected multiline run block in commit step');
+  const script = runMatch[1].replace(/^ {10}/gm, '');
+
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'twky-b5-'));
+  try {
+    const bare = path.join(dir, 'origin.git');
+    const c1 = path.join(dir, 'c1');
+    const c2 = path.join(dir, 'c2');
+    const outFile = path.join(dir, 'gh-out.txt');
+    const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' });
+
+    execFileSync('git', ['init', '--bare', '-b', 'main', bare], { stdio: 'pipe' });
+    execFileSync('git', ['clone', bare, c1], { stdio: 'pipe' });
+    git(c1, 'config', 'user.name', 'Test');
+    git(c1, 'config', 'user.email', 'test@local');
+    execFileSync('mkdir', ['-p', path.join(c1, 'data')]);
+    writeFileSync(path.join(c1, 'data/data.json'), '{"v":1}\n');
+    writeFileSync(path.join(c1, 'README.md'), 'init\n');
+    git(c1, 'add', '.');
+    git(c1, 'commit', '-m', 'init');
+    git(c1, 'push', '-u', 'origin', 'main');
+
+    execFileSync('git', ['clone', bare, c2], { stdio: 'pipe' });
+    git(c2, 'config', 'user.name', 'Other');
+    git(c2, 'config', 'user.email', 'other@local');
+
+    // Race 1: non-conflicting commit lands on origin/main while refresh edits data/data.json -> rebase succeeds
+    writeFileSync(path.join(c2, 'README.md'), 'updated by maintainer\n');
+    git(c2, 'add', 'README.md');
+    git(c2, 'commit', '-m', 'docs update');
+    git(c2, 'push', 'origin', 'main');
+
+    writeFileSync(path.join(c1, 'data/data.json'), '{"v":2}\n');
+    writeFileSync(outFile, '');
+    execFileSync('bash', ['-euo', 'pipefail', '-c', script], {
+      cwd: c1,
+      env: { ...process.env, GITHUB_OUTPUT: outFile },
+      stdio: 'pipe',
+    });
+    assert.match(readFileSync(outFile, 'utf8'), /changed=true/);
+
+    // Race 2: conflicting commit to data/data.json lands on origin/main -> fails cleanly without force-push
+    git(c2, 'pull', '--ff-only', 'origin', 'main');
+    writeFileSync(path.join(c2, 'data/data.json'), '{"v":99}\n');
+    git(c2, 'add', 'data/data.json');
+    git(c2, 'commit', '-m', 'conflicting data');
+    git(c2, 'push', 'origin', 'main');
+
+    writeFileSync(path.join(c1, 'data/data.json'), '{"v":3}\n');
+    assert.throws(() => execFileSync('bash', ['-euo', 'pipefail', '-c', script], {
+      cwd: c1,
+      env: { ...process.env, GITHUB_OUTPUT: outFile },
+      stdio: 'pipe',
+    }));
+    // Remote must still hold {"v":99} (no force-push)
+    assert.equal(git(bare, 'show', 'main:data/data.json').trim(), '{"v":99}');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
