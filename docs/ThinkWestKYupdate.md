@@ -301,13 +301,13 @@ or a few days late.
 
 **Steps:**
 
-1. Check out the code and set up Node.js 22 (all workflow actions are pinned to verified 40-character commit SHAs with least-privilege per-job permissions).
+1. Check out the code and set up Node.js 24 (all workflow actions are pinned to verified Node 24 40-character commit SHAs with least-privilege per-job permissions).
 2. Run the unit tests (`npm run test:unit`, no Chrome required). Browser tests (`npm test`) run locally before merging.
-3. Run `scripts/fetch-data.js` with `BLS_API_KEY` and `CENSUS_API_KEY` from secrets.
-4. Commit `data/data.json` as "Refresh data (YYYY-MM-DD)" and push, rebasing onto `origin/main` with up to 3 retries on push rejection (never force-pushing; fails cleanly on a `data.json` conflict).
+3. Run `scripts/fetch-data.js` (invoking `base/core/refresh.js` and the enabled adapters in `base/adapters/`) with `BLS_API_KEY` and `CENSUS_API_KEY` from secrets (API keys are required only for sources enabled in the build's `config.json`).
+4. Commit `builds/fulton-hickman/data/data.json` as "Refresh data (YYYY-MM-DD)" and push, rebasing onto `origin/main` with up to 3 retries on push rejection (never force-pushing; fails cleanly on a `data.json` conflict).
 5. Scrub API keys from `refresh.log` before exporting a redacted log tail.
-6. Call `pages.yml` to republish the site (commits made with the workflow token don't trigger push events).
-7. A separate `alert` job (`needs: [refresh, deploy]`) opens or updates one GitHub issue labeled `refresh-failure` if either `refresh` or `deploy` ends in anything other than `success` or `skipped` (including timeouts/cancellations), or when any source is stale (`code == 2`).
+6. Call `pages.yml`, which runs `npm run build` (`base/core/build.js`) into `_site/` and publishes the EDP site and `/data/data.json` to GitHub Pages.
+7. A separate `alert` job (`needs: [refresh, deploy]`, with `GH_REPO` set so `gh` works without a checkout) opens or updates one GitHub issue labeled `refresh-failure` if either `refresh` or `deploy` (including a failed build) ends in anything other than `success` or `skipped`, or when any source is stale (`code == 2`).
 
 **Script exit codes:**
 
@@ -377,7 +377,7 @@ before merging into `data.json`:
 |---|---|
 | `value` | The number |
 | `unit` | `percent`, `persons`, `dollars`, `years`, `students`, `fte`, or `ratio` |
-| `period` | `YYYY-MM` (month), `YYYY` (annual average), `YYYY-YYYY` (Census 5-year), or `YYYY-YY` (school year) |
+| `period`, `period_type` | `YYYY-MM` (`month`), `YYYY` (`year`), `YYYY-YYYY` (`year_range`), or `YYYY-YY` (`school_year`). Explicit `period_type` prevents misformatting school years as months. |
 | `source`, `source_url` | Citation text and link shown on the page |
 | `stale` | `true` if this value couldn't be refreshed on the last run |
 | `dataset` | Which fetch it belongs to (`bls`, `census`, `schools`, `bls_lma`) |
@@ -435,18 +435,19 @@ negative numbers.
 
 **Service worker caching:**
 
-- **App shell** (HTML, CSS, JS, logo, font, icons): *cache-first* under
-  project-scoped cache names (`thinkwestky-shell-v3`, `thinkwestky-data`).
-  Pre-caching bypasses the browser HTTP cache (`cache: 'reload'`) on install so
-  shell updates never freeze stale files.
+- **App shell** (HTML, CSS, JS, `site-config.json`, logo, font, icons): *cache-first* under
+  O2-safe delimiter-separated cache names (`<id>::<scope>::shell::<hash>`, `<id>::<scope>::data`)
+  so similar paths such as `/a/` and `/a-test/` never collide. Pre-caching bypasses the browser
+  HTTP cache (`cache: 'reload'`) on install.
+- **Automatic version hashing:** `npm run build` computes a deterministic SHA-256 version hash
+  over all published shell files and build configuration (excluding `data.json`) and writes it
+  into `_site/sw.js`. Returning `v3` visitors upgrade cleanly and old legacy caches for the exact
+  scope are removed by exact name.
 - **data.json**: *stale-while-revalidate* (seeded on install so offline works
   after a single visit). Shown instantly from the cache, checked for a newer
   copy in the background; empty or non-JSON responses (such as captive portals)
   are rejected so the last good copy is kept. If a newer copy arrives, the open
   page re-renders automatically.
-- **Important:** after changing any shell file (HTML, CSS, JS, icons), bump
-  `VERSION` in `sw.js` (e.g. `v3` → `v4`). Otherwise people who already have the
-  app keep the old version.
 - No push notifications, and no "install this app" prompts.
 
 **Installing on a phone:**
@@ -483,37 +484,31 @@ contradicts the spec's no-server, free-hosting, low-maintenance requirements.
 
 ```
 thinkwestky-data/
-├── index.html                     The page
-├── manifest.webmanifest           PWA manifest
-├── sw.js                          Service worker (offline support)
-├── robots.txt                     Allows search engine crawling
-├── package.json                   npm scripts: test, refresh, serve (no dependencies)
-├── README.md                      Handover guide (shorter than this document)
-├── .env.example                   Template for local API keys
-├── .gitignore                     Keeps .env out of git
-├── assets/
-│   ├── css/style.css              Screen and print styles
-│   ├── js/app.js                  Rendering, CSV export, chart
-│   ├── logo.svg                   EDP logo
-│   ├── fonts/                     Montserrat (variable woff2) + OFL.txt license
-│   └── icons/                     192, 512, maskable-512, apple-touch-icon
-├── data/
-│   ├── data.json                  GENERATED. Every figure the page shows
-│   └── sites.json                 Hand-maintained site details (reserved, not shown yet)
-├── config/
-│   ├── labor-market-area.json     Regional county list (confirmed: false)
-│   └── validation-overrides.json  One-time dated overrides for large real changes (empty by default)
+├── base/
+│   ├── core/                      Unbranded config validator, HTTP/redaction, validation, merge, refresh, site builder
+│   ├── adapters/                  bls-laus.js, census-acs.js (5-digit FIPS, grouped by state), ccd-schools.js
+│   └── web/                       Unbranded template.html, app.js, style.css, sw.js template, robots.txt
+├── builds/
+│   ├── fulton-hickman/            EDP build: config.json, assets/ (logo, Montserrat + OFL, icons),
+│   │                              data/data.json (GENERATED), data/sites.json, labor-market-area.json,
+│   │                              validation-overrides.json, make-icons.js
+│   └── sample/                    Unbranded sample build with fictional places/figures (tests only; never published)
 ├── scripts/
-│   ├── fetch-data.js              The monthly data pull and per-source validation
-│   ├── fetch-data.test.js         Offline unit tests (run in monthly workflow)
-│   ├── sw.test.js                 Offline service worker unit tests
+│   ├── fetch-data.js              CLI wrapper for refreshing a build's data/data.json
+│   ├── build-site.js              CLI wrapper for assembling _site/
+│   ├── fetch-data.test.js         Offline unit, adapter, config, and workflow tests
+│   ├── sw.test.js                 Offline SW, builder, O2, auto-hash, and brand-leak tests
 │   ├── browser.test.js            Real-Chrome CDP browser tests (no keys/network)
-│   ├── fixtures/
-│   │   └── data-2026-12-05.json   Recorded snapshot used by exact-value & browser tests
-│   └── make-icons.js              Generates the PWA icons (no dependencies)
+│   └── fixtures/
+│       └── data-2026-12-05.json   Recorded snapshot used by exact-value & browser tests
+├── docs/ThinkWestKYupdate.md      This full documentation
+├── package.json                   npm scripts: build, refresh, test, test:unit, test:browser, serve (no dependencies)
+├── README.md                      Short handover guide
+├── .env.example                   Template for local API keys
+├── .gitignore                     Keeps .env and _site/ out of git
 └── .github/workflows/
-    ├── refresh.yml                Monthly job: test → fetch → commit → publish → alert
-    └── pages.yml                  Publishes the site to GitHub Pages
+    ├── refresh.yml                Monthly job (Node 24): test → fetch → commit → publish → alert
+    └── pages.yml                  Builds _site/ via npm run build and publishes to GitHub Pages
 ```
 
 ---

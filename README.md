@@ -42,38 +42,35 @@ To get access: the repo owner (`mpperrusquia-ui`) invites you as a collaborator
 
 ```
                   5th of each month (GitHub Actions)
-BLS, Census,  ──► scripts/fetch-data.js ──► checks ──► data/data.json ──► commit
-Urban/NCES                                                     │
-                                                               ▼
-                                          GitHub Pages republishes the site
-                                                               │
-                                                               ▼
-                                   index.html reads data/data.json in the browser
+BLS, Census,  ──► scripts/fetch-data.js ──► checks ──► builds/fulton-hickman/data/data.json ──► commit
+Urban/NCES           (base/core + adapters)                                                          │
+                                                                                                     ▼
+                                               pages.yml runs `npm run build` (base/web + build) ─► _site/ ─► GitHub Pages
+                                                                                                     │
+                                                                                                     ▼
+                                                                     index.html reads /data/data.json in the browser
 ```
 
-- The browser only ever reads `data/data.json`. API keys never reach the browser.
+- The project separates an **unbranded reusable base** (`base/`) from **per-site builds** (`builds/`).
+- The browser only ever reads `data/data.json` and `assets/site-config.json`. API keys never reach the browser.
 - If a federal API is down, the page keeps working with last month's file.
 
 ### Files
 
-| File | What it is |
+| Path | What it is |
 |---|---|
-| `index.html` | The page |
-| `assets/js/app.js` | Turns `data.json` into tables, the chart, and the CSV downloads |
-| `assets/css/style.css` | Styling for screen and print |
-| `data/data.json` | **Generated. Don't edit by hand.** Every number the page shows |
-| `data/sites.json` | Hand-maintained industrial site details, kept for the future site-profile phase. Not shown on the page yet |
-| `config/labor-market-area.json` | County list for the regional labor market area (see below) |
-| `config/validation-overrides.json` | One-time overrides for legitimate large changes (empty by default) |
-| `scripts/fetch-data.js` | The monthly data pull and per-source validation |
-| `scripts/fetch-data.test.js`, `sw.test.js` | Unit and service worker tests (`npm run test:unit`, no Chrome or keys needed) |
+| `base/core/` | Config loader/validator, HTTP + redaction, validation (`period_type`, bounds, drift, overrides), merging, refresh orchestrator, and static site builder (`_site/`) |
+| `base/adapters/` | Modular source adapters: `bls-laus.js`, `census-acs.js` (5-digit FIPS, grouped by state), and `ccd-schools.js` (grouped by state) |
+| `base/web/` | Unbranded page template, renderer (`app.js`), neutral default styles (`style.css`), O2-safe auto-hashed service worker template (`sw.js`), and `robots.txt` |
+| `builds/fulton-hickman/` | The EDP build: `config.json`, `assets/` (logo, Montserrat font + OFL license, icons), `data/data.json` (**generated — don't edit by hand**), `data/sites.json` (reserved), `labor-market-area.json`, `validation-overrides.json`, `make-icons.js` |
+| `builds/sample/` | Unbranded sample build with fictional counties and synthetic data for testing only (never published) |
+| `scripts/fetch-data.js`, `build-site.js` | CLI entry points for refreshing data and assembling `_site/` (defaults to `builds/fulton-hickman`; override with `--build <dir>`) |
+| `scripts/fetch-data.test.js`, `sw.test.js` | Unit, adapter, config, builder, brand-leak, and service worker tests (`npm run test:unit`, no Chrome or keys needed) |
 | `scripts/browser.test.js` | Real-browser tests (`npm run test:browser`, requires Google Chrome, no keys) |
 | `scripts/fixtures/data-2026-12-05.json` | Recorded December 2026 snapshot used by exact-value and browser tests |
-| `scripts/make-icons.js` | Regenerates the app icons |
-| `.github/workflows/refresh.yml` | Monthly schedule: unit tests, fetch, rebase-push, publish, and separate alert job |
-| `.github/workflows/pages.yml` | Publishes only the public site and `data/data.json` to GitHub Pages |
+| `.github/workflows/refresh.yml` | Monthly schedule (Node 24 actions pinned to verified SHAs): unit tests, fetch, rebase-push, build/publish, and separate alert job |
+| `.github/workflows/pages.yml` | Runs `npm run build` into `_site/` and publishes only the EDP site and `/data/data.json` to GitHub Pages |
 | `docs/ThinkWestKYupdate.md` | Full project documentation |
-| `sw.js`, `manifest.webmanifest` | Offline and install support |
 
 ---
 
@@ -86,8 +83,8 @@ Urban/NCES                                                     │
 | Population, age, income, poverty, home value, education | Census American Community Survey 5-year | Automatically; the data itself changes once a year (December) |
 | School enrollment and teachers | NCES Common Core of Data, via the Urban Institute | Automatically; the data changes about once a year |
 | Regional labor market area | BLS LAUS | **Not shown yet.** Waiting on the county list (below) |
-| Contact details, section text | `index.html` | By hand |
-| Industrial sites | `data/sites.json` | By hand (not yet displayed) |
+| Contact details, branding, wording, counties, sections | `builds/fulton-hickman/config.json` | By hand (rebuilt via `npm run build`) |
+| Industrial sites | `builds/fulton-hickman/data/sites.json` | By hand (not yet displayed) |
 
 BLS publishes county figures for a given month about two months later, so the
 page in September shows July. The newest month is labeled "preliminary" and
@@ -115,9 +112,9 @@ What it does:
 6. A separate `alert` job opens or updates one GitHub issue labeled `refresh-failure` whenever either `refresh` or `deploy` ends in anything other than `success` or `skipped` (including timeouts/cancellations), or when any source is stale (`code == 2`), using a redacted log tail.
 7. If `last_checked` (or `generated` when absent) is over 45 days old, the page shows a plain notice so visitors know the data may be out of date (online or offline).
 
-### Validation overrides (`config/validation-overrides.json`)
+### Validation overrides (`builds/fulton-hickman/validation-overrides.json`)
 
-If a legitimate real-world jump trips a previous-value comparison check, add a dated one-time entry to `config/validation-overrides.json` (empty by default):
+If a legitimate real-world jump trips a previous-value comparison check, add a dated one-time entry to `builds/fulton-hickman/validation-overrides.json` (empty by default):
 
 ```json
 {
@@ -173,26 +170,21 @@ Keys are never stored in the code. For running locally, copy `.env.example` to
 
 ## Changing the page
 
-### Add or change a figure
+### Add or change a figure or build setting
 
-1. **Get the data:** add the series ID or variable to `scripts/fetch-data.js`.
-   - BLS county series: `LAUCN` + 5-digit county FIPS + `00000000` + measure
-     (`03` rate, `04` unemployed, `05` employed, `06` labor force), e.g. `LAUCN210750000000006`.
-   - Census: add an entry to `CENSUS_VARS` with the code **and the exact label
-     text** from `variables.json`. The label check catches Census renumbering.
-2. **Show it:** add a row in the matching `render…` function in `assets/js/app.js`.
-   Each row is `['metric_name', 'Label shown on page']`.
-3. Run `npm test`, then run the refresh (locally with a `.env`, or via Actions).
-4. **Bump `VERSION` in `sw.js`** (e.g. `v3` → `v4`) whenever you change
-   `index.html`, CSS, or JS. Otherwise people with the app installed keep the old version.
+1. **Counties, comparisons, school districts, colors, wording, header, or sections:** edit `builds/fulton-hickman/config.json` (bad configs are rejected with field-specific messages before fetching or building; source credits, dates, and stale marks can never be hidden).
+2. **New upstream series/variables:** add them in `base/adapters/` (`bls-laus.js`, `census-acs.js`, or `ccd-schools.js`) and render them in `base/web/app.js`. Every figure carries an explicit `period_type` (`month`, `year`, `year_range`, or `school_year`).
+3. Run `npm test`, then `npm run build` (or `npm run refresh` locally with `.env`).
+4. **Service worker version is automatic:** `npm run build` hashes all published shell files and build configuration (excluding `data.json`) into `_site/sw.js`, so returning visitors upgrade automatically without manual version bumps.
 
-Each value in `data.json` looks like this. Every number carries its own source:
+Each value in `data.json` looks like this. Every number carries its own source and `period_type`:
 
 ```json
 "fulton.unemployment_rate": {
   "value": 6.0,
   "unit": "percent",
   "period": "2026-07",
+  "period_type": "month",
   "source": "U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics",
   "source_url": "https://www.bls.gov/lau/",
   "stale": false,
@@ -204,11 +196,11 @@ Each value in `data.json` looks like this. Every number carries its own source:
 
 ### Contact details
 
-Edit the contact section and the blue call-to-action box in `index.html`.
+Edit `contact` and `cta` in `builds/fulton-hickman/config.json`.
 
 ### Chart colors
 
-Series colors (Fulton blue, Hickman red, Kentucky teal, U.S. gold dashed) were
+Series colors (`theme.chart_colors` in `builds/fulton-hickman/config.json`) were
 checked for color-blind separation and contrast. If you change them, keep the
 four clearly distinct and keep the U.S. line dashed.
 
@@ -223,7 +215,7 @@ this project exists to prevent.
 
 To turn it on, once the **West Kentucky Workforce Board** confirms the list:
 
-1. Edit `config/labor-market-area.json`:
+1. Edit `builds/fulton-hickman/labor-market-area.json`:
    ```json
    {
      "confirmed": true,
@@ -256,12 +248,11 @@ IDs: Fulton County `2102100`, Fulton Independent `2102070`, Hickman County `2102
 
 ### GitHub Pages
 
-The site is published by `.github/workflows/pages.yml` (repo → Settings →
-Pages → Source: **GitHub Actions**). It runs on every push to `main`, and
-`refresh.yml` calls it after committing new data. Only the public files are
-published (`index.html`, `assets/`, `data/data.json`, `sw.js`,
-`manifest.webmanifest`, `robots.txt`); scripts, fixtures, config, `data/sites.json`,
-and this README are not.
+The site is built and published by `.github/workflows/pages.yml` (repo → Settings →
+Pages → Source: **GitHub Actions**). It runs `npm run build` into `_site/` on every
+push to `main` and when called by `refresh.yml`. If the build fails, nothing is
+published and the alert job opens an issue. Only the built EDP site and `/data/data.json`
+are published (`builds/sample/`, `data/sites.json`, `base/`, `scripts/`, and tests are not).
 
 To redeploy by hand: **Actions → Deploy site → Run workflow**.
 
@@ -281,11 +272,12 @@ To redeploy by hand: **Actions → Deploy site → Run workflow**.
 
 ```
 npm test                 # full suite (unit + real Chrome browser tests; needs Chrome, no keys)
-npm run test:unit        # unit and service worker tests only (no Chrome, no keys)
+npm run test:unit        # unit, builder, brand-leak, and SW tests only (no Chrome, no keys)
 npm run test:browser     # real Chrome browser tests only (set CHROME_PATH if needed)
-cp .env.example .env     # then paste in both keys
-npm run refresh          # rewrites data/data.json
-npm run serve            # http://localhost:8080
+npm run build            # builds builds/fulton-hickman into _site/
+cp .env.example .env     # then paste in keys for enabled sources
+npm run refresh          # rewrites builds/fulton-hickman/data/data.json
+npm run serve            # builds _site/ and serves http://localhost:8080
 ```
 
 Node 20 or newer. No `npm install` needed; there are no dependencies. Browser tests drive locally installed Google Chrome or Chromium over CDP.
