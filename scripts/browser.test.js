@@ -312,3 +312,47 @@ test('N2: activating sw.js does not delete another project caches on the same or
     assert.ok(own.length >= 1 && own.every((k) => k.startsWith('thinkwestky-')), `Expected prefixed cache names, got: ${own.join(', ')}`);
   });
 });
+
+function makeV2Data() {
+  const obj = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/data.json'), 'utf8'));
+  obj.generated = '2027-01-05T12:00:00Z';
+  obj.metrics['fulton.labor_force'].value = 2777;
+  obj.metrics['fulton.labor_force'].period = '2026-11';
+  obj.metrics['fulton.employed'].value = 2650;
+  obj.metrics['fulton.employed'].period = '2026-11';
+  obj.metrics['fulton.unemployed'].value = 127;
+  obj.metrics['fulton.unemployed'].period = '2026-11';
+  obj.metrics['fulton.unemployment_rate'].value = 4.6;
+  obj.metrics['fulton.unemployment_rate'].period = '2026-11';
+  return JSON.stringify(obj, null, 2) + '\n';
+}
+
+test('H1: returning visitor receives updated data.json in a real browser', async () => {
+  const v1 = fs.readFileSync(path.join(ROOT, 'data/data.json'), 'utf8');
+  const v2 = makeV2Data();
+  let payload = v1;
+
+  await withTestBrowser(makeStaticHandler({ getData: () => ({ body: payload }) }), async ({ baseUrl, evalPage, navigate }) => {
+    // Visit 1: install SW
+    await navigate(`${baseUrl}/`, 800);
+    // Visit 2: ensure v1 is in DATA_CACHE
+    await navigate(`${baseUrl}/`, 800);
+    const before = await evalPage(`document.querySelector('#t-workforce tbody tr:first-child td:first-of-type')?.textContent?.trim()`);
+    assert.equal(before, '2,554');
+
+    // Publish synthetic v2; Visit 3 must revalidate, update cache, and re-render to 2,777
+    payload = v2;
+    await navigate(`${baseUrl}/`, 1200);
+    const afterV3 = await evalPage(`({
+      lf: document.querySelector('#t-workforce tbody tr:first-child td:first-of-type')?.textContent?.trim(),
+      updated: document.querySelector('#updated')?.textContent?.trim(),
+    })`);
+    assert.equal(afterV3.lf, '2,777');
+    assert.equal(afterV3.updated, 'Data last refreshed January 5, 2027.');
+
+    // Visit 4: reload also renders 2,777 from updated cache
+    await navigate(`${baseUrl}/`, 800);
+    const afterV4 = await evalPage(`document.querySelector('#t-workforce tbody tr:first-child td:first-of-type')?.textContent?.trim()`);
+    assert.equal(afterV4, '2,777');
+  });
+});

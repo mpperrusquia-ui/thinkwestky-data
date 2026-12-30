@@ -207,3 +207,40 @@ test('N2: activate preserves other projects caches on the same origin and scopes
   const { bodyText } = await sw.dispatchFetch(`${scope}assets/js/app.js`);
   assert.equal(bodyText, `fresh:${scope}assets/js/app.js`, 'Lookup leaked across unrelated cache');
 });
+
+test('H1: staleWhileRevalidate saves new data.json and notifies open clients when cached body is consumed', async () => {
+  const scope = 'https://example.org/thinkwestky-data/';
+  const v1 = JSON.stringify({ generated: '2026-12-05T19:54:44Z', metrics: { 'fulton.labor_force': { value: 2554 } } });
+  const v2 = JSON.stringify({ generated: '2027-01-05T12:00:00Z', metrics: { 'fulton.labor_force': { value: 2777 } } });
+  let currentData = v1;
+  const messages = [];
+
+  const sw = createSwHarness({
+    scope,
+    clients: [{ postMessage: (msg) => messages.push(msg) }],
+    fetchImpl: async (req) => {
+      await new Promise((r) => setTimeout(r, 15));
+      if (req.url.endsWith('data/data.json')) {
+        return new Response(currentData, { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response('ok', { status: 200 });
+    },
+  });
+
+  await sw.dispatchLifecycle('install');
+  await sw.dispatchLifecycle('activate');
+
+  // Visit 1 under SW: caches v1
+  const r1 = await sw.dispatchFetch(`${scope}data/data.json`);
+  assert.equal(JSON.parse(r1.bodyText).metrics['fulton.labor_force'].value, 2554);
+
+  // Server updates to v2; Visit 2 returns v1 immediately, then caches v2 and notifies clients
+  currentData = v2;
+  const r2 = await sw.dispatchFetch(`${scope}data/data.json`);
+  assert.equal(JSON.parse(r2.bodyText).metrics['fulton.labor_force'].value, 2554);
+  assert.deepEqual(messages.map((m) => m.type), ['data-updated']);
+
+  // Visit 3 immediately receives v2 from cache
+  const r3 = await sw.dispatchFetch(`${scope}data/data.json`);
+  assert.equal(JSON.parse(r3.bodyText).metrics['fulton.labor_force'].value, 2777);
+});

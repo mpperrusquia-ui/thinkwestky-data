@@ -1,7 +1,7 @@
 // Service worker: cache-first for the app shell, stale-while-revalidate for
 // data.json. Bump VERSION whenever a shell file (HTML, CSS, JS, icons) changes,
 // or returning visitors will keep the old copy.
-const VERSION = 'v1';
+const VERSION = 'v2';
 const PROJECT_ID = 'thinkwestky';
 const SCOPE_KEY = new URL(self.registration.scope).pathname.replace(/^\/|\/$/g, '').replace(/[^a-z0-9_-]+/gi, '_') || 'root';
 const CACHE_PREFIX = `${PROJECT_ID}-${SCOPE_KEY}-`;
@@ -67,11 +67,12 @@ self.addEventListener('fetch', (e) => {
 async function staleWhileRevalidate(e) {
   const cache = await caches.open(DATA_CACHE);
   const cached = await cache.match(DATA_URL);
+  // Read before returning `cached`: a consumed Response body cannot be cloned.
+  const old = cached ? await cached.clone().text() : null;
 
   const network = fetch(DATA_URL, { cache: 'no-cache' }).then(async (res) => {
     if (!res.ok) return res;
     const fresh = await res.clone().text();
-    const old = cached ? await cached.clone().text() : null;
     await cache.put(DATA_URL, res.clone());
     // Tell open pages to re-render if the data changed under them.
     if (cached && fresh !== old) {
