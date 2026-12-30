@@ -80,7 +80,7 @@ export function loadDotEnv(file = path.join(ROOT, '.env')) {
   }
 }
 
-export async function fetchJson(url, { method = 'GET', body, timeoutMs = 120_000, retries = 2 } = {}) {
+export async function fetchJson(url, { method = 'GET', body, timeoutMs = 120_000, retries = 2, retryDelayMs = 5000 } = {}) {
   let lastErr;
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
@@ -97,16 +97,27 @@ export async function fetchJson(url, { method = 'GET', body, timeoutMs = 120_000
       });
       if (res.status >= 300 && res.status < 400) {
         const loc = redactSecrets(res.headers.get('location') || '');
-        throw new Error(`redirected to ${loc} (usually a missing or invalid API key)`);
+        const err = new Error(`redirected to ${loc} (usually a missing or invalid API key)`);
+        err.status = res.status;
+        err.retryable = false;
+        throw err;
       }
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) {
+        const err = new Error(`HTTP ${res.status}`);
+        err.status = res.status;
+        err.retryable = res.status === 429 || res.status >= 500;
+        throw err;
+      }
       return await res.json();
     } catch (err) {
       lastErr = err;
-      if (attempt < retries) await new Promise((r) => setTimeout(r, 5000 * (attempt + 1)));
+      if (err?.retryable === false || attempt >= retries) break;
+      await new Promise((r) => setTimeout(r, retryDelayMs * (attempt + 1)));
     }
   }
-  throw new Error(redactSecrets(`${url}: ${lastErr.message}`));
+  const wrapped = new Error(redactSecrets(`${url}: ${lastErr.message}`));
+  if (lastErr?.status) wrapped.status = lastErr.status;
+  throw wrapped;
 }
 
 const USER_AGENT = 'thinkwestky-data-refresh/1.0 (+https://github.com/mpperrusquia-ui/thinkwestky-data)';
@@ -343,36 +354,80 @@ async function fetchCensus(apiKey) {
 
 // ---------------------------------------------------------------- Schools
 
+function parsePositiveNum(raw) {
+  if (raw == null || String(raw).trim() === '') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
 // Urban's `year` is the fall of the school year (2024 = 2024–25).
 export function buildSchoolMetrics(key, rec) {
-  const period = `${rec.year}-${String((rec.year + 1) % 100).padStart(2, '0')}`;
+  const year = Number(rec.year);
+  const enrollment = parsePositiveNum(rec.enrollment);
+  const teachers = parsePositiveNum(rec.teachers_total_fte);
+  if (!Number.isInteger(year) || enrollment == null || teachers == null) {
+    throw new Error(`Schools: invalid record for ${key}`);
+  }
+  const period = `${year}-${String((year + 1) % 100).padStart(2, '0')}`;
   const m = (value, unit, series) =>
     metric(value, unit, period, SCHOOLS_SOURCE, SCHOOLS_URL, 'schools', { series });
   return {
-    [`schools.${key}.enrollment`]: m(rec.enrollment, 'students', 'enrollment'),
-    [`schools.${key}.teachers_fte`]: m(rec.teachers_total_fte, 'fte', 'teachers_total_fte'),
-    [`schools.${key}.student_teacher_ratio`]: m(round(rec.enrollment / rec.teachers_total_fte, 1), 'ratio', 'enrollment / teachers_total_fte'),
+    [`schools.${key}.enrollment`]: m(enrollment, 'students', 'enrollment'),
+    [`schools.${key}.teachers_fte`]: m(teachers, 'fte', 'teachers_total_fte'),
+    [`schools.${key}.student_teacher_ratio`]: m(round(enrollment / teachers, 1), 'ratio', 'enrollment / teachers_total_fte'),
   };
 }
 
-async function fetchSchools() {
-  const metrics = {};
-  const thisYear = new Date().getUTCFullYear();
-  for (const [key, d] of Object.entries(SCHOOL_DISTRICTS)) {
-    let rec;
-    // The API is slow; query one district-year at a time, newest first.
-    for (let y = thisYear; y >= thisYear - 5 && !rec; y--) {
-      const j = await fetchJson(
-        `https://educationdata.urban.org/api/v1/school-districts/ccd/directory/${y}/?leaid=${d.leaid}`,
-        { timeoutMs: 300_000, retries: 1 },
+export async function fetchSchools(
+  thisYear = new Date().getUTCFullYear(),
+  { timeoutMs = 60_000, totalBudgetMs = 300_000, retries = 1, retryDelayMs = 5000 } = {},
+) {
+  const started = Date.now();
+  const stateFips = '21';
+  for (let y = thisYear; y >= thisYear - 5; y--) {
+    const remaining = totalBudgetMs - (Date.now() - started);
+    if (remaining <= 0) throw new Error(`Schools: exceeded total time budget (${totalBudgetMs}ms)`);
+    let j;
+    try {
+      j = await fetchJson(
+        `https://educationdata.urban.org/api/v1/school-districts/ccd/directory/${y}/?fips=${stateFips}`,
+        { timeoutMs: Math.min(timeoutMs, remaining), retries, retryDelayMs },
       );
-      // Urban codes missing values as negative numbers.
-      rec = (j.results || []).find((r) => String(r.leaid) === d.leaid && r.enrollment > 0 && r.teachers_total_fte > 0);
+    } catch (err) {
+      if (err?.status === 404) continue;
+      throw err;
     }
-    if (!rec) throw new Error(`Schools: no enrollment/teacher data for ${d.name} in the last 6 years`);
-    Object.assign(metrics, buildSchoolMetrics(key, rec));
+    const results = Array.isArray(j?.results) ? j.results : [];
+    if (!results.length) continue;
+    // Skip years whose directory rows exist but have not published enrollment/teacher counts yet.
+    const hasPopulatedData = results.some(
+      (r) => parsePositiveNum(r.enrollment) != null && parsePositiveNum(r.teachers_total_fte) != null,
+    );
+    if (!hasPopulatedData) continue;
+
+    const byLeaid = new Map(results.map((r) => [String(r.leaid), r]));
+    const metrics = {};
+    const missingDistricts = [];
+    for (const [key, d] of Object.entries(SCHOOL_DISTRICTS)) {
+      const r = byLeaid.get(d.leaid);
+      const enrollment = r ? parsePositiveNum(r.enrollment) : null;
+      const teachers = r ? parsePositiveNum(r.teachers_total_fte) : null;
+      if (!r || enrollment == null || teachers == null) {
+        missingDistricts.push(`${d.name} (${d.leaid})`);
+        continue;
+      }
+      Object.assign(metrics, buildSchoolMetrics(key, {
+        year: Number(r.year) || y,
+        enrollment,
+        teachers_total_fte: teachers,
+      }));
+    }
+    if (missingDistricts.length) {
+      throw new Error(`Schools: missing enrollment/teacher data in ${y} for ${missingDistricts.join(', ')}`);
+    }
+    return metrics;
   }
-  return metrics;
+  throw new Error('Schools: no populated state directory found in the last 6 years');
 }
 
 // ---------------------------------------------------------------- validation

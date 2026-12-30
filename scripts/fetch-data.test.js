@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { buildBlsMetrics, buildCensusMetrics, buildLmaMetrics, buildSchoolMetrics, fetchBls, fetchJson, indexSeries, lausSeriesId, merge, resolveCensusVars, runRefresh, sanityCheck } from './fetch-data.js';
+import { buildBlsMetrics, buildCensusMetrics, buildLmaMetrics, buildSchoolMetrics, fetchBls, fetchJson, fetchSchools, indexSeries, lausSeriesId, merge, resolveCensusVars, runRefresh, sanityCheck } from './fetch-data.js';
 
 const obs = (year, period, value) => ({ year, period, value: String(value), footnotes: [{}] });
 
@@ -643,5 +643,83 @@ test('A5 (M2): per-source validation isolates a failing source as stale, publish
     assert.equal(resEmpty.wrote, false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('B1 (M5): fetchJson skips retries on 3xx/4xx except 429, and retries 429/500', async () => {
+  const origFetch = globalThis.fetch;
+  try {
+    let calls = 0;
+    globalThis.fetch = async () => { calls++; return new Response('not found', { status: 404 }); };
+    await assert.rejects(() => fetchJson('https://example.org/x', { retries: 2, retryDelayMs: 1 }), /HTTP 404/);
+    assert.equal(calls, 1, '404 must not be retried');
+
+    calls = 0;
+    globalThis.fetch = async () => { calls++; return new Response('', { status: 302, headers: { location: 'https://example.org/login' } }); };
+    await assert.rejects(() => fetchJson('https://example.org/x', { retries: 2, retryDelayMs: 1 }), /redirected/);
+    assert.equal(calls, 1, '3xx redirect must not be retried');
+
+    calls = 0;
+    globalThis.fetch = async () => {
+      calls++;
+      if (calls === 1) return new Response('rate limit', { status: 429 });
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    };
+    const res429 = await fetchJson('https://example.org/x', { retries: 2, retryDelayMs: 1 });
+    assert.equal(res429.ok, true);
+    assert.equal(calls, 2, '429 must be retried');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('B1 (M5): fetchSchools queries once per state-year (?fips=21), falls back on 404/empty, parses numeric strings, and fails on missing district', async () => {
+  const origFetch = globalThis.fetch;
+  try {
+    const requestedUrls = [];
+    globalThis.fetch = async (url) => {
+      requestedUrls.push(String(url));
+      if (String(url).includes('/2026/')) return new Response('not found', { status: 404 });
+      if (String(url).includes('/2025/')) return new Response(JSON.stringify({ results: [] }), { status: 200 });
+      if (String(url).includes('/2024/')) {
+        return new Response(JSON.stringify({
+          results: [
+            { year: 2024, leaid: '2100001', enrollment: 5000, teachers_total_fte: 300 },
+            { year: 2024, leaid: '2102100', enrollment: '611', teachers_total_fte: '45' },
+            { year: 2024, leaid: '2102070', enrollment: '293', teachers_total_fte: '18' },
+            { year: 2024, leaid: '2102790', enrollment: 759, teachers_total_fte: 55 },
+          ],
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ results: [] }), { status: 200 });
+    };
+
+    const m = await fetchSchools(2026, { timeoutMs: 5000, totalBudgetMs: 10000, retryDelayMs: 1 });
+    assert.ok(requestedUrls.every((u) => u.includes('?fips=21')), `Expected ?fips=21 state query, got: ${requestedUrls.join(', ')}`);
+    assert.equal(requestedUrls.length, 3, 'Expected 1 request per year (2026, 2025, 2024)');
+    assert.equal(m['schools.fulton_county.enrollment'].value, 611);
+    assert.equal(typeof m['schools.fulton_county.enrollment'].value, 'number');
+    assert.equal(m['schools.fulton_independent.student_teacher_ratio'].value, 16.3);
+    assert.equal(m['schools.hickman_county.teachers_fte'].value, 55);
+
+    // Missing one configured district from a populated state-year reply must fail
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('/2024/')) {
+        return new Response(JSON.stringify({
+          results: [
+            { year: 2024, leaid: '2102100', enrollment: 611, teachers_total_fte: 45 },
+            { year: 2024, leaid: '2102070', enrollment: 293, teachers_total_fte: 18 },
+            // 2102790 (Hickman County) missing!
+          ],
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ results: [] }), { status: 200 });
+    };
+    await assert.rejects(
+      () => fetchSchools(2024, { timeoutMs: 5000, totalBudgetMs: 10000, retryDelayMs: 1 }),
+      /Hickman County Schools/,
+    );
+  } finally {
+    globalThis.fetch = origFetch;
   }
 });
