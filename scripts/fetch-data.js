@@ -669,6 +669,22 @@ export function merge(previous, fresh, failedDatasets) {
   return Object.fromEntries(Object.entries(out).sort(([a], [b]) => a.localeCompare(b)));
 }
 
+// True only when a figure was added/removed or its value, unit, or period changed.
+// Metadata-only changes (stale marks, source_url, notes) still save to data.json
+// without advancing `generated`.
+export function figuresChanged(previous, next) {
+  const prevKeys = Object.keys(previous || {});
+  const nextKeys = Object.keys(next || {});
+  if (prevKeys.length !== nextKeys.length) return true;
+  for (const k of nextKeys) {
+    const a = previous[k];
+    const b = next[k];
+    if (!a || !b) return true;
+    if (a.value !== b.value || a.unit !== b.unit || a.period !== b.period) return true;
+  }
+  return false;
+}
+
 // ---------------------------------------------------------------- main
 
 export async function runRefresh({
@@ -752,15 +768,15 @@ export async function runRefresh({
   }
 
   const nowIso = now.toISOString().replace(/\.\d{3}Z$/, 'Z');
-  const metricsChanged = JSON.stringify(metrics) !== JSON.stringify(previous);
-  const generated = metricsChanged || !previousFile.generated ? nowIso : previousFile.generated;
+  const dataFiguresChanged = figuresChanged(previous, metrics);
+  const generated = dataFiguresChanged || !previousFile.generated ? nowIso : previousFile.generated;
   const out = { generated, last_checked: nowIso, metrics };
   writeFileSync(dataFile, `${JSON.stringify(out, null, 2)}\n`);
   const wrote = true;
-  if (metricsChanged) {
+  if (dataFiguresChanged) {
     log(`\nWrote ${Object.keys(metrics).length} metrics to data/data.json`);
   } else {
-    log(`\nNo metric changes; updated last_checked (${nowIso}) in data/data.json`);
+    log(`\nNo figure changes; updated last_checked (${nowIso}) in data/data.json`);
   }
 
   if (errors.length) {

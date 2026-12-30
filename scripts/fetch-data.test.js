@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { execFileSync, spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
-import { buildBlsMetrics, buildCensusMetrics, buildLmaMetrics, buildSchoolMetrics, fetchBls, fetchJson, fetchSchools, indexSeries, lausSeriesId, merge, resolveCensusVars, runRefresh, sanityCheck } from './fetch-data.js';
+import { buildBlsMetrics, buildCensusMetrics, buildLmaMetrics, buildSchoolMetrics, fetchBls, fetchJson, fetchSchools, figuresChanged, indexSeries, lausSeriesId, merge, resolveCensusVars, runRefresh, sanityCheck } from './fetch-data.js';
 
 const obs = (year, period, value) => ({ year, period, value: String(value), footnotes: [{}] });
 
@@ -915,6 +915,105 @@ test('B3 (last_checked): writes last_checked on every completed run (exit 0 or 2
     // Also confirm validateLiveData accepts both with and without last_checked and rejects invalid
     validateLiveData(decFile);
     assert.throws(() => validateLiveData({ ...decFile, last_checked: 'not-a-date' }));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('R5: generated moves only when a figure value, unit, or period changes or a figure is added/removed, while stale marks and links still save', async () => {
+  const decFile = JSON.parse(readFileSync(new URL('./fixtures/data-2026-12-05.json', import.meta.url), 'utf8'));
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'twky-r5-'));
+  try {
+    const dataFile = path.join(dir, 'data.json');
+    const lmaFile = path.join(dir, 'lma.json');
+    const overridesFile = path.join(dir, 'overrides.json');
+    writeFileSync(dataFile, JSON.stringify(decFile, null, 2));
+    writeFileSync(lmaFile, JSON.stringify({ confirmed: false, counties: [] }));
+    writeFileSync(overridesFile, JSON.stringify({ overrides: [] }));
+
+    const byDataset = (ds) => Object.fromEntries(Object.entries(decFile.metrics).filter(([, m]) => m.dataset === ds).map(([k, m]) => [k, { ...m }]));
+
+    // 1. Failing source flips stale=true only -> generated MUST stay Dec 5, stale mark MUST be saved
+    const rStale = await runRefresh({
+      dataFile,
+      lmaFile,
+      overridesFile,
+      env: { BLS_API_KEY: 'k1', CENSUS_API_KEY: 'k2' },
+      now: new Date('2027-01-05T18:00:00Z'),
+      fetchers: {
+        bls: async () => { throw new Error('bls outage'); },
+        census: async () => byDataset('census'),
+        schools: async () => byDataset('schools'),
+      },
+      log: () => {},
+      error: () => {},
+    });
+    assert.equal(rStale.exitCode, 2);
+    const savedStale = JSON.parse(readFileSync(dataFile, 'utf8'));
+    assert.equal(savedStale.generated, decFile.generated, 'stale mark change alone must not move generated');
+    assert.equal(savedStale.last_checked, '2027-01-05T18:00:00Z');
+    assert.equal(savedStale.metrics['fulton.labor_force'].stale, true);
+
+    // 2. Link-only update (source_url changes) + recovery from stale -> generated MUST still stay Dec 5, new links & stale=false MUST save
+    const censusNewUrl = byDataset('census');
+    for (const m of Object.values(censusNewUrl)) m.source_url = 'https://www.census.gov/programs-surveys/acs';
+    const rLinks = await runRefresh({
+      dataFile,
+      lmaFile,
+      overridesFile,
+      env: { BLS_API_KEY: 'k1', CENSUS_API_KEY: 'k2' },
+      now: new Date('2027-01-06T18:00:00Z'),
+      fetchers: {
+        bls: async () => byDataset('bls'),
+        census: async () => censusNewUrl,
+        schools: async () => byDataset('schools'),
+      },
+      log: () => {},
+      error: () => {},
+    });
+    assert.equal(rLinks.exitCode, 0);
+    const savedLinks = JSON.parse(readFileSync(dataFile, 'utf8'));
+    assert.equal(savedLinks.generated, decFile.generated, 'source_url / stale-recovery changes alone must not move generated');
+    assert.equal(savedLinks.last_checked, '2027-01-06T18:00:00Z');
+    assert.equal(savedLinks.metrics['fulton.population'].source_url, 'https://www.census.gov/programs-surveys/acs');
+    assert.equal(savedLinks.metrics['fulton.labor_force'].stale, false);
+
+    // 3. Value/period change -> generated MUST move
+    const blsNext = byDataset('bls');
+    blsNext['fulton.labor_force'].value = 2560;
+    blsNext['fulton.labor_force'].period = '2026-11';
+    blsNext['fulton.employed'].value = 2432;
+    blsNext['fulton.employed'].period = '2026-11';
+    blsNext['fulton.unemployed'].value = 128;
+    blsNext['fulton.unemployed'].period = '2026-11';
+    blsNext['fulton.unemployment_rate'].value = 5.0;
+    blsNext['fulton.unemployment_rate'].period = '2026-11';
+    const rVal = await runRefresh({
+      dataFile,
+      lmaFile,
+      overridesFile,
+      env: { BLS_API_KEY: 'k1', CENSUS_API_KEY: 'k2' },
+      now: new Date('2027-02-05T18:00:00Z'),
+      fetchers: {
+        bls: async () => blsNext,
+        census: async () => censusNewUrl,
+        schools: async () => byDataset('schools'),
+      },
+      log: () => {},
+      error: () => {},
+    });
+    assert.equal(rVal.exitCode, 0);
+    const savedVal = JSON.parse(readFileSync(dataFile, 'utf8'));
+    assert.equal(savedVal.generated, '2027-02-05T18:00:00Z', 'figure value/period change must move generated');
+
+    // 4. Direct helper checks: unit change, added figure, removed figure must move generated
+    const before = { a: { value: 10, unit: 'persons', period: '2026-10', stale: false, source_url: 'https://a.example' } };
+    assert.equal(figuresChanged(before, { a: { value: 10, unit: 'persons', period: '2026-10', stale: true, source_url: 'https://b.example' } }), false);
+    assert.equal(figuresChanged(before, { a: { value: 11, unit: 'persons', period: '2026-10', stale: false, source_url: 'https://a.example' } }), true);
+    assert.equal(figuresChanged(before, { a: { value: 10, unit: 'students', period: '2026-10', stale: false, source_url: 'https://a.example' } }), true);
+    assert.equal(figuresChanged(before, { a: { value: 10, unit: 'persons', period: '2026-11', stale: false, source_url: 'https://a.example' } }), true);
+    assert.equal(figuresChanged(before, { ...before, b: { value: 1, unit: 'persons', period: '2026-10' } }), true);
+    assert.equal(figuresChanged(before, {}), true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
