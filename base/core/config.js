@@ -144,10 +144,10 @@ export function validateConfig(cfg, { buildDir = null } = {}) {
         errors.push(`counties[${i}].name: must be a non-empty string`);
       }
       if (typeof c.state !== 'string' || !STATE_RE.test(c.state)) {
-        errors.push(`counties[${i}].state: must be a 2-letter uppercase state code (e.g. KY)`);
+        errors.push(`counties[${i}].state: must be a 2-letter uppercase state code (e.g. AL)`);
       }
       if (typeof c.fips !== 'string' || !FIPS5_RE.test(c.fips)) {
-        errors.push(`counties[${i}].fips: must be a 5-digit county FIPS code (e.g. 21075)`);
+        errors.push(`counties[${i}].fips: must be a 5-digit county FIPS code (e.g. 01001)`);
       } else if (seenFips.has(c.fips)) {
         errors.push(`counties[${i}].fips: duplicate county FIPS "${c.fips}"`);
       } else {
@@ -348,7 +348,7 @@ export function validateConfig(cfg, { buildDir = null } = {}) {
     } else {
       for (const k of ['accent', 'accent_dark', 'accent_2', 'accent_2_ink', 'accent_2_hover', 'tint', 'page']) {
         if (cfg.theme[k] != null && (typeof cfg.theme[k] !== 'string' || !HEX_COLOR.test(cfg.theme[k]))) {
-          errors.push(`theme.${k}: must be a hex color like #1a428a`);
+          errors.push(`theme.${k}: must be a hex color like #2c4a6b`);
         }
       }
       if (cfg.theme.chart_colors != null) {

@@ -58,7 +58,7 @@ export function indexSeries(observations) {
     if (!/^M(0[1-9]|1[0-3])$/.test(String(d.period ?? ''))) continue;
     const value = parseFiniteNum(rawVal);
     if (value == null) continue;
-    const key = d.period === 'M13' ? `${d.year}-annual` : `${d.year}-${d.period.slice(1)}`;
+    const key = d.period === 'M13' ? d.year : `${d.year}-${d.period.slice(1)}`;
     idx[key] = { value, footnotes: (d.footnotes || []).map((f) => f.text).filter(Boolean) };
   }
   return idx;
@@ -96,7 +96,7 @@ export function buildBlsMetrics(raw, { counties, comparisons = [] }) {
     ...comparisons.map((c) => [c.key, c.series]),
   ];
   const annualSets = rateSeries.map(([, id]) =>
-    new Set(Object.keys(indexed[id] || {}).filter((k) => k.endsWith('-annual')).map((k) => k.slice(0, 4))));
+    new Set(Object.keys(indexed[id] || {}).filter((k) => /^\d{4}$/.test(k))));
   const commonYears = [...annualSets[0]]
     .filter((y) => annualSets.every((s) => s.has(y)))
     .sort()
@@ -107,7 +107,7 @@ export function buildBlsMetrics(raw, { counties, comparisons = [] }) {
 
   for (const [geo, id] of rateSeries) {
     for (const y of commonYears) {
-      const obs = indexed[id][`${y}-annual`];
+      const obs = indexed[id][y];
       metrics[`${geo}.unemployment_rate_annual.${y}`] = metric(
         obs.value, 'percent', y, 'year', BLS_SOURCE, BLS_URL, 'bls', { series: id },
       );

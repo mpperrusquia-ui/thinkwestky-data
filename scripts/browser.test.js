@@ -8,10 +8,22 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { buildSite } from '../base/core/build.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FIXTURE_DATA_PATH = path.join(ROOT, 'scripts/fixtures/data-2026-12-05.json');
 const FIXTURE_DATA = fs.readFileSync(FIXTURE_DATA_PATH, 'utf8');
+const EDP_BUILD_DIR = path.join(ROOT, 'builds/fulton-hickman');
+const SAMPLE_BUILD_DIR = path.join(ROOT, 'builds/sample');
+const TMP_SITE_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'twky-browser-sites-'));
+const BUILT_EDP_DIR = path.join(TMP_SITE_ROOT, 'edp');
+const BUILT_SAMPLE_DIR = path.join(TMP_SITE_ROOT, 'sample');
+const EDP_BUILD_INFO = buildSite({ buildDir: EDP_BUILD_DIR, outDir: BUILT_EDP_DIR, dataFile: FIXTURE_DATA_PATH });
+buildSite({ buildDir: SAMPLE_BUILD_DIR, outDir: BUILT_SAMPLE_DIR });
+
+test.after(() => {
+  fs.rmSync(TMP_SITE_ROOT, { recursive: true, force: true });
+});
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -191,6 +203,7 @@ async function withTestBrowser(handler, fn, { nowIso = '2026-12-30T12:00:00Z' } 
 }
 
 function makeStaticHandler({
+  siteDir = BUILT_EDP_DIR,
   prefix = '',
   getData = () => ({ body: FIXTURE_DATA }),
   isOffline = () => false,
@@ -236,8 +249,8 @@ function makeStaticHandler({
         return;
       }
     }
-    const full = path.join(ROOT, rel);
-    if (!full.startsWith(ROOT) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) {
+    const full = path.join(siteDir, rel);
+    if (!full.startsWith(siteDir) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) {
       res.writeHead(404);
       res.end('Not found');
       return;
@@ -319,7 +332,7 @@ test('N2: activating sw.js does not delete another project caches on the same or
     assert.ok(result.keys.includes('proj-a-shell-v1'), `Sibling shell cache deleted! Remaining: ${result.keys.join(', ')}`);
     assert.ok(result.keys.includes('proj-a-data'), `Sibling data cache deleted! Remaining: ${result.keys.join(', ')}`);
     const own = result.keys.filter((k) => !k.startsWith('proj-a-'));
-    assert.ok(own.length >= 1 && own.every((k) => k.startsWith('thinkwestky-')), `Expected prefixed cache names, got: ${own.join(', ')}`);
+    assert.ok(own.length >= 1 && own.every((k) => k.startsWith('thinkwestky::')), `Expected O2-scoped cache names, got: ${own.join(', ')}`);
   });
 });
 
@@ -432,8 +445,8 @@ test('M1: captive-portal 200 OK HTML does not poison cache or wipe loaded figure
 });
 
 test('L2: service worker update bypasses HTTP max-age=600 cache and saves updated app.js', async () => {
-  const realApp = fs.readFileSync(path.join(ROOT, 'assets/js/app.js'), 'utf8');
-  const realSw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  const realApp = fs.readFileSync(path.join(BUILT_EDP_DIR, 'assets/js/app.js'), 'utf8');
+  const realSw = fs.readFileSync(path.join(BUILT_EDP_DIR, 'sw.js'), 'utf8');
   let release = 'v1';
   let offline = false;
 
@@ -447,7 +460,7 @@ test('L2: service worker update bypasses HTTP max-age=600 cache and saves update
         return { body: `${realApp}\nwindow.__APP_BUILD = '${release}';\n` };
       }
       if (rel === 'sw.js' && release === 'v2') {
-        return { body: realSw.replace(/const VERSION = '[^']+';/, "const VERSION = 'v99';") };
+        return { body: realSw.replace(/const VERSION = "[^"]+";/, 'const VERSION = "v-999999999999";') };
       }
       return null;
     },
@@ -790,10 +803,10 @@ test('C9 (L3): school year 2011-12 displays as 2011–12 school year, never Dece
 });
 
 test('v2 -> v3 upgrade: returning visitor upgrades shell and data cleanly and works offline', async () => {
-  const realSw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-  const realCss = fs.readFileSync(path.join(ROOT, 'assets/css/style.css'), 'utf8');
-  const v2Sw = realSw.replace("const VERSION = 'v3';", "const VERSION = 'v2';");
-  const v2Css = realCss.replace('background: var(--red-ink);', 'background: var(--red);');
+  const realSw = fs.readFileSync(path.join(BUILT_EDP_DIR, 'sw.js'), 'utf8');
+  const realCss = fs.readFileSync(path.join(BUILT_EDP_DIR, 'assets/css/style.css'), 'utf8');
+  const v2Sw = realSw.replace(/const VERSION = "[^"]+";/, 'const VERSION = "v-legacy-prev";');
+  const v2Css = realCss.replace('background: var(--accent-2-ink);', 'background: var(--accent-2);');
   const v1Data = FIXTURE_DATA;
   const v2Data = makeV2Data();
 
@@ -816,42 +829,37 @@ test('v2 -> v3 upgrade: returning visitor upgrades shell and data cleanly and wo
   });
 
   await withTestBrowser(handler, async ({ baseUrl, evalPage, navigate, exceptions, consoleErrors }) => {
-    // Visit 1 on v2
     await navigate(`${baseUrl}/`, 1000);
     const onV2 = await evalPage(`(async () => ({
       keys: await caches.keys(),
       btnBg: getComputedStyle(document.querySelector('.btn-contact')).backgroundColor,
       lf: document.querySelector('#t-workforce tbody tr:first-child td:first-of-type')?.textContent?.trim(),
     }))()`);
-    assert.ok(onV2.keys.some((k) => k.endsWith('-shell-v2')), `Expected v2 shell cache, got ${onV2.keys}`);
+    assert.ok(onV2.keys.some((k) => k.endsWith('::v-legacy-prev')), `Expected previous shell cache, got ${onV2.keys}`);
     assert.equal(onV2.btnBg, 'rgb(245, 51, 63)');
     assert.equal(onV2.lf, '2,554');
 
-    // Deploy Stage 2B v3 + new data; natural returning visit (no manual reg.update())
     release = 'v3';
     await navigate(`${baseUrl}/`, 800);
-    // Chrome schedules soft SW update after ~1s post-navigation; wait for v3 cache activation
     await evalPage(`(async () => {
       const deadline = Date.now() + 6000;
       while (Date.now() < deadline) {
         const keys = await caches.keys();
-        if (keys.some((k) => k.endsWith('-shell-v3')) && !keys.some((k) => k.endsWith('-shell-v2'))) return;
+        if (keys.some((k) => k.endsWith('::${EDP_BUILD_INFO.version}')) && !keys.some((k) => k.endsWith('::v-legacy-prev'))) return;
         await new Promise((r) => setTimeout(r, 150));
       }
     })()`);
-    // Returning visitor reloads once SW v3 has activated
     await navigate(`${baseUrl}/`, 800);
     const onV3 = await evalPage(`(async () => ({
       keys: await caches.keys(),
       btnBg: getComputedStyle(document.querySelector('.btn-contact')).backgroundColor,
       lf: document.querySelector('#t-workforce tbody tr:first-child td:first-of-type')?.textContent?.trim(),
     }))()`);
-    assert.ok(onV3.keys.some((k) => k.endsWith('-shell-v3')), `Expected v3 shell cache, got ${onV3.keys}`);
-    assert.ok(!onV3.keys.some((k) => k.endsWith('-shell-v2')), `Old v2 shell cache should be cleaned up: ${onV3.keys}`);
-    assert.equal(onV3.btnBg, 'rgb(200, 32, 43)', 'Updated v3 CSS (#c8202b) must be active');
+    assert.ok(onV3.keys.some((k) => k.endsWith(`::${EDP_BUILD_INFO.version}`)), `Expected new hashed shell cache, got ${onV3.keys}`);
+    assert.ok(!onV3.keys.some((k) => k.endsWith('::v-legacy-prev')), `Old shell cache should be cleaned up: ${onV3.keys}`);
+    assert.equal(onV3.btnBg, 'rgb(200, 32, 43)', 'Updated CSS (#c8202b) must be active');
     assert.equal(onV3.lf, '2,777', 'Updated data must be rendered');
 
-    // Immediately go offline and reload
     offline = true;
     await navigate(`${baseUrl}/`, 800);
     const offlineV3 = await evalPage(`({
@@ -863,4 +871,226 @@ test('v2 -> v3 upgrade: returning visitor upgrades shell and data cleanly and wo
     assert.deepEqual(exceptions, []);
     assert.deepEqual(consoleErrors, []);
   });
+});
+
+// ---------------------------------------------------------------- Stage 3A real-browser tests
+
+test('3A O2 browser: /a/ beside /a-test/ never shares or deletes each other offline caches', async () => {
+  const handlerA = makeStaticHandler({ prefix: '/a' });
+  const handlerATest = makeStaticHandler({ prefix: '/a-test' });
+  const combined = (req, res) => {
+    if (req.url.startsWith('/a-test/') || req.url === '/a-test') return handlerATest(req, res);
+    if (req.url.startsWith('/a/') || req.url === '/a') return handlerA(req, res);
+    res.writeHead(404);
+    res.end('Not found');
+  };
+
+  await withTestBrowser(combined, async ({ baseUrl, evalPage, navigate, exceptions, consoleErrors }) => {
+    // Visit /a-test/ first and also seed a legacy v3 cache for /a-test/
+    await navigate(`${baseUrl}/a-test/`, 1000);
+    await evalPage(`(async () => {
+      const legacy = await caches.open('thinkwestky-a-test-shell-v3');
+      await legacy.put(new URL('/a-test/marker', location.href).href, new Response('keep-me'));
+    })()`);
+
+    // Now visit /a/ (which activates SW at /a/ and cleans up /a/'s own old caches)
+    await navigate(`${baseUrl}/a/`, 1000);
+    const keys = await evalPage(`caches.keys()`);
+    assert.ok(keys.some((k) => k.startsWith('thinkwestky::a::shell::')), `Expected /a/ shell cache: ${keys}`);
+    assert.ok(keys.some((k) => k.startsWith('thinkwestky::a-test::shell::')), `Deleted /a-test/ shell cache! Keys: ${keys}`);
+    assert.ok(keys.includes('thinkwestky::a-test::data'), `Deleted /a-test/ data cache! Keys: ${keys}`);
+    assert.ok(keys.includes('thinkwestky-a-test-shell-v3'), `Deleted /a-test/ legacy v3 cache! Keys: ${keys}`);
+    assert.deepEqual(exceptions, []);
+    assert.deepEqual(consoleErrors, []);
+  });
+});
+
+test('3A v3 -> auto-hash upgrade: real v3 visitor upgrades to Stage 3A hashed SW, removes exact legacy caches, and works offline', async () => {
+  // Exact Stage 2B v3 service worker (producing thinkwestky-root-shell-v3 & thinkwestky-root-data)
+  const v3Sw = `
+    const VERSION = 'v3';
+    const PROJECT_ID = 'thinkwestky';
+    const SCOPE_KEY = new URL(self.registration.scope).pathname.replace(/^\\/|\\/$/g, '').replace(/[^a-z0-9_-]+/gi, '_') || 'root';
+    const CACHE_PREFIX = PROJECT_ID + '-' + SCOPE_KEY + '-';
+    const SHELL_CACHE = CACHE_PREFIX + 'shell-' + VERSION;
+    const DATA_CACHE = CACHE_PREFIX + 'data';
+    const scoped = (p) => new URL(p, self.registration.scope).href;
+    const DATA_URL = scoped('data/data.json');
+    self.addEventListener('install', (e) => {
+      e.waitUntil(Promise.all([
+        caches.open(SHELL_CACHE).then((c) => c.addAll(['./', 'index.html', 'assets/css/style.css', 'assets/css/theme.css', 'assets/js/app.js', 'assets/site-config.json'].map((p) => new Request(scoped(p), { cache: 'reload' })))),
+        caches.open(DATA_CACHE).then((c) => fetch(DATA_URL, { cache: 'no-cache' }).then((r) => r.ok && c.put(DATA_URL, r))),
+      ]).then(() => self.skipWaiting()));
+    });
+    self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+    self.addEventListener('fetch', (e) => {
+      const u = new URL(e.request.url);
+      if (u.origin !== self.location.origin) return;
+      if (u.href.split('?')[0] === DATA_URL) {
+        e.respondWith(caches.open(DATA_CACHE).then((c) => c.match(DATA_URL).then((hit) => hit || fetch(e.request))));
+        return;
+      }
+      e.respondWith(caches.open(SHELL_CACHE).then((c) => c.match(e.request).then((hit) => hit || fetch(e.request))));
+    });
+  `;
+  const v1Data = FIXTURE_DATA;
+  const v2Data = makeV2Data();
+  let stage = 'v3';
+  let offline = false;
+
+  const handler = makeStaticHandler({
+    isOffline: () => offline,
+    getData: () => ({ body: stage === 'v3' ? v1Data : v2Data }),
+    headersFor: (rel) => (rel === 'sw.js' ? { 'Cache-Control': 'no-cache' } : { 'Cache-Control': 'public, max-age=600' }),
+    overrideFile: (rel) => (stage === 'v3' && rel === 'sw.js' ? { body: v3Sw } : null),
+  });
+
+  await withTestBrowser(handler, async ({ baseUrl, evalPage, navigate, exceptions, consoleErrors }) => {
+    // Visit 1: real v3 caches created, plus an unrelated sibling cache that must survive
+    await navigate(`${baseUrl}/`, 1000);
+    await evalPage(`caches.open('unrelated-app-v1').then((c) => c.put(new URL('/other', location.href).href, new Response('ok')))`);
+    const beforeKeys = await evalPage(`caches.keys()`);
+    assert.ok(beforeKeys.includes('thinkwestky-root-shell-v3'), `Expected legacy v3 shell cache: ${beforeKeys}`);
+    assert.ok(beforeKeys.includes('thinkwestky-root-data'), `Expected legacy v3 data cache: ${beforeKeys}`);
+
+    // Upgrade server to Stage 3A built sw.js + new data
+    stage = '3a';
+    await navigate(`${baseUrl}/`, 800);
+    await evalPage(`(async () => {
+      const deadline = Date.now() + 6000;
+      while (Date.now() < deadline) {
+        const keys = await caches.keys();
+        if (keys.includes('thinkwestky::root::shell::${EDP_BUILD_INFO.version}') && !keys.includes('thinkwestky-root-shell-v3')) return;
+        await new Promise((r) => setTimeout(r, 150));
+      }
+    })()`);
+    await navigate(`${baseUrl}/`, 800);
+    const after = await evalPage(`(async () => ({
+      keys: await caches.keys(),
+      lf: document.querySelector('#t-workforce tbody tr:first-child td:first-of-type')?.textContent?.trim(),
+    }))()`);
+    assert.ok(after.keys.includes(`thinkwestky::root::shell::${EDP_BUILD_INFO.version}`), `Missing new hashed cache: ${after.keys}`);
+    assert.ok(after.keys.includes('thinkwestky::root::data'), `Missing new data cache: ${after.keys}`);
+    assert.ok(!after.keys.includes('thinkwestky-root-shell-v3'), `Legacy v3 shell cache not removed: ${after.keys}`);
+    assert.ok(!after.keys.includes('thinkwestky-root-data'), `Legacy v3 data cache not removed: ${after.keys}`);
+    assert.ok(after.keys.includes('unrelated-app-v1'), `Unrelated cache was deleted: ${after.keys}`);
+    assert.equal(after.lf, '2,777');
+
+    // Immediately go offline and confirm page still renders upgraded figures
+    offline = true;
+    await navigate(`${baseUrl}/`, 800);
+    assert.equal(await evalPage(`document.querySelector('#t-workforce tbody tr:first-child td:first-of-type')?.textContent?.trim()`), '2,777');
+    assert.deepEqual(exceptions, []);
+    assert.deepEqual(consoleErrors, []);
+  });
+});
+
+test('3A period_type browser: explicit period_type controls formatting without guessing from unit or dataset', async () => {
+  const custom = JSON.parse(FIXTURE_DATA);
+  custom.metrics['schools.fulton_county.enrollment'].period = '2011-12';
+  custom.metrics['schools.fulton_county.enrollment'].period_type = 'school_year';
+  custom.metrics['schools.fulton_county.enrollment'].dataset = 'custom_source';
+  custom.metrics['schools.fulton_county.enrollment'].unit = 'percent';
+  custom.metrics['schools.fulton_county.teachers_fte'].period = '2011-12';
+  custom.metrics['schools.fulton_county.teachers_fte'].period_type = 'school_year';
+  custom.metrics['schools.fulton_county.teachers_fte'].dataset = 'custom_source';
+  custom.metrics['schools.fulton_county.student_teacher_ratio'].period = '2011-12';
+  custom.metrics['schools.fulton_county.student_teacher_ratio'].period_type = 'school_year';
+  custom.metrics['schools.fulton_county.student_teacher_ratio'].dataset = 'custom_source';
+  for (const d of ['fulton_independent', 'hickman_county']) {
+    for (const f of ['enrollment', 'teachers_fte', 'student_teacher_ratio']) {
+      custom.metrics[`schools.${d}.${f}`].period = '2011-12';
+      custom.metrics[`schools.${d}.${f}`].period_type = 'school_year';
+      custom.metrics[`schools.${d}.${f}`].dataset = 'custom_source';
+    }
+  }
+  await withTestBrowser(makeStaticHandler({ getData: () => ({ body: JSON.stringify(custom) }) }), async ({ baseUrl, evalPage, navigate }) => {
+    await navigate(`${baseUrl}/`, 800);
+    const schoolsText = await evalPage(`document.querySelector('#schools')?.textContent || ''`);
+    assert.ok(schoolsText.includes('2011–12 school year'), `Expected 2011–12 school year from period_type, got: ${schoolsText}`);
+    assert.ok(!schoolsText.includes('December 2011'));
+  });
+});
+
+test('3A sample & config-only browser: plain unbranded sample build renders cleanly and config-only changes work without base edits', async () => {
+  // 1. Plain unbranded sample build
+  const sampleData = fs.readFileSync(path.join(BUILT_SAMPLE_DIR, 'data/data.json'), 'utf8');
+  await withTestBrowser(
+    makeStaticHandler({ siteDir: BUILT_SAMPLE_DIR, getData: () => ({ body: sampleData }) }),
+    async ({ baseUrl, evalPage, navigate, exceptions, consoleErrors }) => {
+      await navigate(`${baseUrl}/`, 800);
+      const snap = await evalPage(`(() => ({
+        hasHeader: Boolean(document.querySelector('.site-header')),
+        hasLogo: Boolean(document.querySelector('.brand img')),
+        hasContact: Boolean(document.getElementById('contact')),
+        sampleBanner: document.querySelector('.sample-banner')?.textContent?.trim() || '',
+        h1Color: getComputedStyle(document.querySelector('h1')).color,
+        h1Font: getComputedStyle(document.querySelector('h1')).fontFamily,
+        cardCount: document.querySelectorAll('.card').length,
+        hasSources: document.querySelectorAll('.asof').length >= 4 && Boolean(document.querySelector('.site-footer .sources')),
+      }))()`);
+      assert.equal(snap.hasHeader, false, 'Plain sample build must have no header');
+      assert.equal(snap.hasLogo, false, 'Plain sample build must have no logo');
+      assert.equal(snap.hasContact, false, 'Plain sample build must have no contact section');
+      assert.match(snap.sampleBanner, /Sample data/);
+      assert.equal(snap.h1Color, 'rgb(44, 74, 107)', 'Plain base default accent #2c4a6b');
+      assert.ok(!/montserrat/i.test(snap.h1Font), 'Plain base must use system fonts');
+      assert.equal(snap.cardCount, 2);
+      assert.equal(snap.hasSources, true);
+      assert.deepEqual(exceptions, []);
+      assert.deepEqual(consoleErrors, []);
+    },
+  );
+
+  // 2. Config-only customization: add 3rd county, change accent color, hide schools, enable header
+  const customDir = fs.mkdtempSync(path.join(os.tmpdir(), 'twky-cfg-browser-'));
+  try {
+    const bDir = path.join(customDir, 'build');
+    const outDir = path.join(customDir, 'site');
+    fs.cpSync(SAMPLE_BUILD_DIR, bDir, { recursive: true });
+    const cfg = JSON.parse(fs.readFileSync(path.join(bDir, 'config.json'), 'utf8'));
+    cfg.counties.push({ key: 'summit', name: 'Summit County', short_name: 'Summit Co.', state: 'XX', fips: '99005' });
+    cfg.theme = { accent: '#0f5132' };
+    cfg.sections = ['workforce', 'history', 'demographics'];
+    cfg.header = { enabled: true, action: { label: 'Portal', href: 'https://example.org/' } };
+    fs.writeFileSync(path.join(bDir, 'config.json'), JSON.stringify(cfg, null, 2));
+
+    const dObj = JSON.parse(sampleData);
+    dObj.metrics['summit.labor_force'] = { ...dObj.metrics['river.labor_force'], value: 3000 };
+    dObj.metrics['summit.employed'] = { ...dObj.metrics['river.employed'], value: 2880 };
+    dObj.metrics['summit.unemployed'] = { ...dObj.metrics['river.unemployed'], value: 120 };
+    dObj.metrics['summit.unemployment_rate'] = { ...dObj.metrics['river.unemployment_rate'], value: 4.0 };
+    dObj.metrics['summit.population'] = { ...dObj.metrics['river.population'], value: 7200 };
+    for (const yr of [2020, 2021, 2022, 2023, 2024, 2025]) {
+      dObj.metrics[`summit.unemployment_rate_annual.${yr}`] = { ...dObj.metrics[`river.unemployment_rate_annual.${yr}`], value: 4.1 };
+    }
+    const customDataText = JSON.stringify(dObj, null, 2);
+    fs.writeFileSync(path.join(bDir, 'data/data.json'), customDataText);
+    buildSite({ buildDir: bDir, outDir });
+
+    await withTestBrowser(
+      makeStaticHandler({ siteDir: outDir, getData: () => ({ body: customDataText }) }),
+      async ({ baseUrl, evalPage, navigate, exceptions, consoleErrors }) => {
+        await navigate(`${baseUrl}/`, 800);
+        const snap = await evalPage(`(() => ({
+          hasHeader: Boolean(document.querySelector('.site-header')),
+          hasSchools: Boolean(document.getElementById('schools')),
+          h1Color: getComputedStyle(document.querySelector('h1')).color,
+          cardCount: document.querySelectorAll('.card').length,
+          wfCols: document.querySelectorAll('#t-workforce thead th').length,
+          hasSources: document.querySelectorAll('.asof').length >= 3,
+        }))()`);
+        assert.equal(snap.hasHeader, true, 'Header enabled via config');
+        assert.equal(snap.hasSchools, false, 'Schools hidden via config');
+        assert.equal(snap.h1Color, 'rgb(15, 81, 50)', 'Accent color #0f5132 applied via config');
+        assert.equal(snap.cardCount, 3, '3rd county rendered via config');
+        assert.equal(snap.wfCols, 4, 'Blank + 3 county columns');
+        assert.equal(snap.hasSources, true, 'Sources always remain visible');
+        assert.deepEqual(exceptions, []);
+        assert.deepEqual(consoleErrors, []);
+      },
+    );
+  } finally {
+    fs.rmSync(customDir, { recursive: true, force: true });
+  }
 });

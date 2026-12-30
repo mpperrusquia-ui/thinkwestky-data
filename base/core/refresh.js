@@ -65,9 +65,9 @@ export async function runRefresh({
     return { exitCode: 1, wrote: false, errors: ['missing API key'] };
   }
 
-  const resolvedDataFile = dataFile || path.join(resolvedBuildDir, config.files.data);
-  const resolvedLmaFile = lmaFile || (config.files.labor_market_area ? path.join(resolvedBuildDir, config.files.labor_market_area) : null);
-  const resolvedOverridesFile = overridesFile || (config.files.overrides ? path.join(resolvedBuildDir, config.files.overrides) : null);
+  const resolvedDataFile = dataFile || (resolvedBuildDir ? path.join(resolvedBuildDir, config.files.data) : null);
+  const resolvedLmaFile = lmaFile || (resolvedBuildDir && config.files.labor_market_area ? path.join(resolvedBuildDir, config.files.labor_market_area) : null);
+  const resolvedOverridesFile = overridesFile || (resolvedBuildDir && config.files.overrides ? path.join(resolvedBuildDir, config.files.overrides) : null);
 
   const previousFile = existsSync(resolvedDataFile) ? JSON.parse(readFileSync(resolvedDataFile, 'utf8')) : { metrics: {} };
   const previous = previousFile.metrics || {};

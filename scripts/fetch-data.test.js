@@ -1,11 +1,30 @@
 // Run with: npm test   (no network, no API keys needed)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
-import { buildBlsMetrics, buildCensusMetrics, buildLmaMetrics, buildSchoolMetrics, fetchBls, fetchJson, fetchSchools, figuresChanged, indexSeries, lausSeriesId, merge, resolveCensusVars, runRefresh, sanityCheck } from './fetch-data.js';
+import { loadConfig, validateConfig } from '../base/core/config.js';
+import { fetchJson } from '../base/core/http.js';
+import { figuresChanged, merge } from '../base/core/merge.js';
+import { comparePeriods, parsePeriod, sanityCheck } from '../base/core/validate.js';
+import { runRefresh } from '../base/core/refresh.js';
+import { buildSite } from '../base/core/build.js';
+import { buildBlsMetrics as _buildBlsMetrics, buildLmaMetrics, fetchBls, indexSeries, lausSeriesId } from '../base/adapters/bls-laus.js';
+import { buildCensusMetrics as _buildCensusMetrics, fetchCensus, groupCountiesByState, resolveCensusVars } from '../base/adapters/census-acs.js';
+import { buildSchoolMetrics, fetchSchools as _fetchSchools, groupDistrictsByState } from '../base/adapters/ccd-schools.js';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const EDP_BUILD_DIR = path.join(ROOT, 'builds', 'fulton-hickman');
+const { config: EDP_CONFIG } = loadConfig(EDP_BUILD_DIR);
+
+const buildBlsMetrics = (raw, cfg = EDP_CONFIG) => _buildBlsMetrics(raw, cfg);
+const buildCensusMetrics = (vintage, vars, baseRows, subjRows, counties = EDP_CONFIG.counties) =>
+  _buildCensusMetrics(vintage, vars, baseRows, subjRows, counties);
+const fetchSchools = (year, opts, districts = EDP_CONFIG.school_districts) =>
+  _fetchSchools(districts, year, opts);
 
 const obs = (year, period, value) => ({ year, period, value: String(value), footnotes: [{}] });
 
@@ -144,7 +163,7 @@ function validateLiveData(doc) {
 }
 
 test('baseline: live data/data.json has valid structure, sources, and passes sanityCheck', () => {
-  const current = JSON.parse(readFileSync(new URL('../data/data.json', import.meta.url), 'utf8'));
+  const current = JSON.parse(readFileSync(new URL('../builds/fulton-hickman/data/data.json', import.meta.url), 'utf8'));
   validateLiveData(current);
 });
 
@@ -210,14 +229,26 @@ test('baseline: recorded two-county inputs reproduce all 57 metrics in the 2026-
     ...schools,
   }, new Set());
 
-  // Only expected difference from the 2026-12-05 fixture: C8 (L1) changes Census source_url to CENSUS_URL.
-  const expectedWithC8 = Object.fromEntries(
+  // Only expected differences from the 2026-12-05 fixture:
+  // 1) C8 (L1): Census source_url points to readable ACS page;
+  // 2) Stage 3A: every metric now carries explicit period_type.
+  const inferType = (k, m) => {
+    if (m.dataset === 'schools') return 'school_year';
+    if (m.dataset === 'census') return 'year_range';
+    if (k.includes('.unemployment_rate_annual.')) return 'year';
+    return 'month';
+  };
+  const expectedWith3A = Object.fromEntries(
     Object.entries(expected).map(([k, m]) => [
       k,
-      m.dataset === 'census' ? { ...m, source_url: 'https://www.census.gov/programs-surveys/acs' } : m,
+      {
+        ...m,
+        period_type: inferType(k, m),
+        ...(m.dataset === 'census' ? { source_url: 'https://www.census.gov/programs-surveys/acs' } : {}),
+      },
     ]),
   );
-  assert.deepEqual(combined, expectedWithC8);
+  assert.deepEqual(combined, expectedWith3A);
 });
 
 // ---------------------------------------------------------------- Stage 2A regression tests
@@ -582,8 +613,8 @@ test('A4 (M3): blocks NaN/missing labor parts, enforces Census/school limits and
     now: new Date('2027-01-15T00:00:00Z'),
   }).length > 0);
 
-  // config/validation-overrides.json must have valid structure (empty, valid, or expired entries)
-  const cfg = JSON.parse(readFileSync(new URL('../config/validation-overrides.json', import.meta.url), 'utf8'));
+  // validation-overrides.json must have valid structure (empty, valid, or expired entries)
+  const cfg = JSON.parse(readFileSync(new URL('../builds/fulton-hickman/validation-overrides.json', import.meta.url), 'utf8'));
   validateOverridesConfig(cfg);
 });
 
@@ -653,6 +684,7 @@ test('A5 (M2): per-source validation isolates a failing source as stale, publish
     };
 
     const res = await runRefresh({
+      buildDir: EDP_BUILD_DIR,
       dataFile,
       lmaFile,
       overridesFile,
@@ -677,6 +709,7 @@ test('A5 (M2): per-source validation isolates a failing source as stale, publish
     // When nothing valid can be written (empty prior data + all sources fail), exit 1 and write nothing
     const emptyDataFile = path.join(dir, 'empty-data.json');
     const resEmpty = await runRefresh({
+      buildDir: EDP_BUILD_DIR,
       dataFile: emptyDataFile,
       lmaFile,
       overridesFile,
@@ -870,6 +903,7 @@ test('B3 (last_checked): writes last_checked on every completed run (exit 0 or 2
 
     // 1. Completed run (exit 0) with ZERO metric changes -> last_checked updates, generated stays Dec 5
     const r0 = await runRefresh({
+      buildDir: EDP_BUILD_DIR,
       dataFile,
       lmaFile,
       overridesFile,
@@ -892,6 +926,7 @@ test('B3 (last_checked): writes last_checked on every completed run (exit 0 or 2
 
     // 2. Completed partial run (exit 2) with one failing source -> last_checked updates
     const r2 = await runRefresh({
+      buildDir: EDP_BUILD_DIR,
       dataFile,
       lmaFile,
       overridesFile,
@@ -935,6 +970,7 @@ test('R5: generated moves only when a figure value, unit, or period changes or a
 
     // 1. Failing source flips stale=true only -> generated MUST stay Dec 5, stale mark MUST be saved
     const rStale = await runRefresh({
+      buildDir: EDP_BUILD_DIR,
       dataFile,
       lmaFile,
       overridesFile,
@@ -958,6 +994,7 @@ test('R5: generated moves only when a figure value, unit, or period changes or a
     const censusNewUrl = byDataset('census');
     for (const m of Object.values(censusNewUrl)) m.source_url = 'https://www.census.gov/programs-surveys/acs';
     const rLinks = await runRefresh({
+      buildDir: EDP_BUILD_DIR,
       dataFile,
       lmaFile,
       overridesFile,
@@ -989,6 +1026,7 @@ test('R5: generated moves only when a figure value, unit, or period changes or a
     blsNext['fulton.unemployment_rate'].value = 5.0;
     blsNext['fulton.unemployment_rate'].period = '2026-11';
     const rVal = await runRefresh({
+      buildDir: EDP_BUILD_DIR,
       dataFile,
       lmaFile,
       overridesFile,
@@ -1021,7 +1059,7 @@ test('R5: generated moves only when a figure value, unit, or period changes or a
 
 test('B5 (M12): refresh.yml rebases with retries before pushing, fails on data.json conflict, and never force-pushes', () => {
   const yml = readFileSync(new URL('../.github/workflows/refresh.yml', import.meta.url), 'utf8');
-  const commitBlock = yml.slice(yml.indexOf('Commit data.json if it changed'), yml.indexOf('\n      - name: Scrub refresh log'));
+  const commitBlock = yml.slice(yml.indexOf('Commit updated data'), yml.indexOf('\n      - name: Scrub refresh log'));
   assert.match(commitBlock, /git rebase origin\/main/, 'Must rebase onto origin/main on push rejection');
   assert.match(commitBlock, /git rebase --abort/, 'Must abort cleanly on rebase conflict');
   assert.match(commitBlock, /for\s+attempt\s+in\s+1\s+2\s+3/, 'Must retry push a few times');
@@ -1038,14 +1076,15 @@ test('B5 (M12): refresh.yml rebases with retries before pushing, fails on data.j
     const c1 = path.join(dir, 'c1');
     const c2 = path.join(dir, 'c2');
     const outFile = path.join(dir, 'gh-out.txt');
+    const dataRel = 'builds/fulton-hickman/data/data.json';
     const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' });
 
     execFileSync('git', ['init', '--bare', '-b', 'main', bare], { stdio: 'pipe' });
     execFileSync('git', ['clone', bare, c1], { stdio: 'pipe' });
     git(c1, 'config', 'user.name', 'Test');
     git(c1, 'config', 'user.email', 'test@local');
-    execFileSync('mkdir', ['-p', path.join(c1, 'data')]);
-    writeFileSync(path.join(c1, 'data/data.json'), '{"v":1}\n');
+    mkdirSync(path.join(c1, 'builds/fulton-hickman/data'), { recursive: true });
+    writeFileSync(path.join(c1, dataRel), '{"v":1}\n');
     writeFileSync(path.join(c1, 'README.md'), 'init\n');
     git(c1, 'add', '.');
     git(c1, 'commit', '-m', 'init');
@@ -1055,13 +1094,13 @@ test('B5 (M12): refresh.yml rebases with retries before pushing, fails on data.j
     git(c2, 'config', 'user.name', 'Other');
     git(c2, 'config', 'user.email', 'other@local');
 
-    // Race 1: non-conflicting commit lands on origin/main while refresh edits data/data.json -> rebase succeeds
+    // Race 1: non-conflicting commit lands on origin/main while refresh edits data.json -> rebase succeeds
     writeFileSync(path.join(c2, 'README.md'), 'updated by maintainer\n');
     git(c2, 'add', 'README.md');
     git(c2, 'commit', '-m', 'docs update');
     git(c2, 'push', 'origin', 'main');
 
-    writeFileSync(path.join(c1, 'data/data.json'), '{"v":2}\n');
+    writeFileSync(path.join(c1, dataRel), '{"v":2}\n');
     writeFileSync(outFile, '');
     execFileSync('bash', ['-euo', 'pipefail', '-c', script], {
       cwd: c1,
@@ -1070,21 +1109,21 @@ test('B5 (M12): refresh.yml rebases with retries before pushing, fails on data.j
     });
     assert.match(readFileSync(outFile, 'utf8'), /changed=true/);
 
-    // Race 2: conflicting commit to data/data.json lands on origin/main -> fails cleanly without force-push
+    // Race 2: conflicting commit to data.json lands on origin/main -> fails cleanly without force-push
     git(c2, 'pull', '--ff-only', 'origin', 'main');
-    writeFileSync(path.join(c2, 'data/data.json'), '{"v":99}\n');
-    git(c2, 'add', 'data/data.json');
+    writeFileSync(path.join(c2, dataRel), '{"v":99}\n');
+    git(c2, 'add', dataRel);
     git(c2, 'commit', '-m', 'conflicting data');
     git(c2, 'push', 'origin', 'main');
 
-    writeFileSync(path.join(c1, 'data/data.json'), '{"v":3}\n');
+    writeFileSync(path.join(c1, dataRel), '{"v":3}\n');
     assert.throws(() => execFileSync('bash', ['-euo', 'pipefail', '-c', script], {
       cwd: c1,
       env: { ...process.env, GITHUB_OUTPUT: outFile },
       stdio: 'pipe',
     }));
     // Remote must still hold {"v":99} (no force-push)
-    assert.equal(git(bare, 'show', 'main:data/data.json').trim(), '{"v":99}');
+    assert.equal(git(bare, 'show', `main:${dataRel}`).trim(), '{"v":99}');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -1117,8 +1156,10 @@ test('B6 (L5): workflows use least-privilege job permissions, env for outputs, 4
     }
   }
 
-  // pages.yml publishes only data/data.json from data/ (not data/sites.json)
-  assert.match(pages, /cp\s+data\/data\.json\s+_site\/data\/data\.json/);
+  // pages.yml uses the site builder (npm run build) into _site/ and Node 24
+  assert.match(pages, /run:\s*npm run build/);
+  assert.match(pages, /node-version:\s*24/);
+  assert.match(refresh, /node-version:\s*24/);
   assert.doesNotMatch(pages, /cp\s+-R[^\n]*\bdata\b\s+_site\//);
 });
 
@@ -1166,5 +1207,265 @@ test('C8 (L1): buildCensusMetrics links source_url to the readable Census ACS pa
   const m = buildCensusMetrics(2024, vars, baseRows, subjRows);
   for (const [k, metric] of Object.entries(m)) {
     assert.equal(metric.source_url, 'https://www.census.gov/programs-surveys/acs', `${k} pointed to ${metric.source_url}`);
+  }
+});
+
+// ---------------------------------------------------------------- Stage 3A unit tests
+
+test('3A config: validateConfig rejects every class of bad configuration with clear field and problem messages', () => {
+  const sampleCfg = JSON.parse(readFileSync(path.join(ROOT, 'builds', 'sample', 'config.json'), 'utf8'));
+  assert.deepEqual(validateConfig(sampleCfg), []);
+  assert.deepEqual(validateConfig(EDP_CONFIG, { buildDir: EDP_BUILD_DIR }), []);
+
+  const cases = [
+    ['non-object', null, /config: must be a JSON object/],
+    ['bad id', { ...sampleCfg, id: 'Bad Space!' }, /id:/],
+    ['non-https site_url', { ...sampleCfg, site_url: 'http://example.org/' }, /site_url: must be a valid https:\/\//],
+    ['empty counties', { ...sampleCfg, counties: [] }, /counties: must be a non-empty array/],
+    ['3-digit county FIPS (N3)', { ...sampleCfg, counties: [{ key: 'a', name: 'A', state: 'KY', fips: '075' }] }, /counties\[0\]\.fips: must be a 5-digit/],
+    ['duplicate county FIPS', { ...sampleCfg, counties: [{ key: 'a', name: 'A', state: 'KY', fips: '21075' }, { key: 'b', name: 'B', state: 'KY', fips: '21075' }] }, /duplicate county FIPS/],
+    ['bad state code', { ...sampleCfg, counties: [{ key: 'a', name: 'A', state: 'Kentucky', fips: '21075' }] }, /counties\[0\]\.state: must be a 2-letter/],
+    ['no sources enabled', { ...sampleCfg, sources: { bls_laus: false, census_acs: false, ccd_schools: false } }, /at least one data source/],
+    ['unknown source', { ...sampleCfg, sources: { bls_laus: true, mystery: true } }, /sources\.mystery: unknown data source/],
+    ['missing school districts when enabled', { ...sampleCfg, school_districts: [] }, /school_districts: must be a non-empty array/],
+    ['bad school leaid', { ...sampleCfg, school_districts: [{ key: 'd1', name: 'D1', county: 'River', state: 'XX', state_fips: '99', leaid: '123' }] }, /school_districts\[0\]\.leaid: must be a 7-digit/],
+    ['unknown section', { ...sampleCfg, sections: ['workforce', 'bogus'] }, /sections\[1\]: unknown section/],
+    ['missing page heading', { ...sampleCfg, page: { ...sampleCfg.page, heading: '' } }, /page\.heading: must be a non-empty string/],
+    ['non-https back_link', { ...sampleCfg, page: { ...sampleCfg.page, back_link: { label: 'Home', url: 'javascript:alert(1)' } } }, /page\.back_link\.url: must be a valid https:\/\//],
+    ['bad hex color', { ...sampleCfg, theme: { accent: 'red' } }, /theme\.accent: must be a hex color/],
+    ['asset path traversal', { ...sampleCfg, header: { enabled: true, logo: { src: '../secret.svg', alt: 'Logo' } } }, /header\.logo\.src: must stay inside/],
+    ['invalid validation range', { ...sampleCfg, validation: { population_min: 1000, population_max: 500 } }, /validation\.population_min: must be less than/],
+    ['attempt to hide sources', { ...sampleCfg, hide_sources: true }, /cannot be hidden/],
+    ['attempt to disable stale marks', { ...sampleCfg, show_stale: false }, /cannot be hidden/],
+  ];
+  for (const [label, cfg, pattern] of cases) {
+    const errs = validateConfig(cfg);
+    assert.ok(errs.length > 0, `Expected error for ${label}`);
+    assert.ok(errs.some((e) => pattern.test(e)), `${label}: expected ${pattern}, got ${JSON.stringify(errs)}`);
+  }
+
+  // Missing referenced asset file on disk
+  const missingLogoErrs = validateConfig(
+    { ...sampleCfg, header: { enabled: true, logo: { src: 'assets/missing.svg', alt: 'Logo' } } },
+    { buildDir: path.join(ROOT, 'builds', 'sample') },
+  );
+  assert.ok(missingLogoErrs.some((e) => /does not exist/.test(e)));
+});
+
+test('3A keys: runRefresh requires API keys only for sources enabled in config', async () => {
+  const sampleCfg = JSON.parse(readFileSync(path.join(ROOT, 'builds', 'sample', 'config.json'), 'utf8'));
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'twky-keys-'));
+  try {
+    // 1. Schools-only build succeeds with ZERO API keys
+    const schoolsOnly = { ...sampleCfg, sources: { bls_laus: false, census_acs: false, ccd_schools: true } };
+    const rSchools = await runRefresh({
+      config: schoolsOnly,
+      dataFile: path.join(dir, 'schools.json'),
+      env: {},
+      now: new Date('2026-12-30T12:00:00Z'),
+      fetchers: {
+        schools: async () => ({
+          ...buildSchoolMetrics('river_valley', { year: 2024, enrollment: 1540, teachers_total_fte: 110 }),
+          ...buildSchoolMetrics('meadow_unified', { year: 2024, enrollment: 1120, teachers_total_fte: 80 }),
+        }),
+      },
+      log: () => {},
+      error: () => {},
+    });
+    assert.equal(rSchools.exitCode, 0, 'Schools-only build must not require BLS or Census API keys');
+
+    // 2. BLS-only build requires BLS_API_KEY and NOT CENSUS_API_KEY
+    const blsOnly = { ...sampleCfg, sources: { bls_laus: true, census_acs: false, ccd_schools: false }, school_districts: [] };
+    const rBlsMissing = await runRefresh({
+      config: blsOnly,
+      dataFile: path.join(dir, 'bls.json'),
+      env: { CENSUS_API_KEY: 'unused' },
+      log: () => {},
+      error: () => {},
+    });
+    assert.equal(rBlsMissing.exitCode, 1);
+
+    const rBlsOk = await runRefresh({
+      config: blsOnly,
+      dataFile: path.join(dir, 'bls-ok.json'),
+      env: { BLS_API_KEY: 'SYNTHETIC_BLS_ONLY' },
+      now: new Date('2026-12-30T12:00:00Z'),
+      fetchers: {
+        bls: async () => ({
+          'river.labor_force': { value: 6000, unit: 'persons', period: '2026-10', period_type: 'month', source: 'S', source_url: 'https://www.bls.gov/lau/', stale: false, dataset: 'bls' },
+          'river.employed': { value: 5730, unit: 'persons', period: '2026-10', period_type: 'month', source: 'S', source_url: 'https://www.bls.gov/lau/', stale: false, dataset: 'bls' },
+          'river.unemployed': { value: 270, unit: 'persons', period: '2026-10', period_type: 'month', source: 'S', source_url: 'https://www.bls.gov/lau/', stale: false, dataset: 'bls' },
+          'river.unemployment_rate': { value: 4.5, unit: 'percent', period: '2026-10', period_type: 'month', source: 'S', source_url: 'https://www.bls.gov/lau/', stale: false, dataset: 'bls' },
+        }),
+      },
+      log: () => {},
+      error: () => {},
+    });
+    assert.equal(rBlsOk.exitCode, 0, 'BLS-only build must succeed without CENSUS_API_KEY');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('3A N3: Census groups requests by state and identifies counties by full 5-digit FIPS (KY 21075 vs TN 47075)', async () => {
+  // Synthetic multi-state counties sharing the exact same 3-digit county code (075)
+  const counties = [
+    { key: 'ky_075', name: 'Synthetic KY County', state: 'KY', fips: '21075' },
+    { key: 'tn_075', name: 'Synthetic TN County', state: 'TN', fips: '47075' },
+  ];
+  const grouped = groupCountiesByState(counties);
+  assert.deepEqual([...grouped.keys()].sort(), ['21', '47']);
+
+  const origFetch = globalThis.fetch;
+  const requestedUrls = [];
+  const p = 'Estimate!!Percent!!AGE BY EDUCATIONAL ATTAINMENT!!Population 25 years and over!!';
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    requestedUrls.push(u);
+    if (u.endsWith('/data.json')) {
+      return new Response(JSON.stringify({
+        dataset: [
+          { c_dataset: ['acs', 'acs5'], c_vintage: 2024 },
+          { c_dataset: ['acs', 'acs5', 'subject'], c_vintage: 2024 },
+        ],
+      }), { status: 200 });
+    }
+    if (u.endsWith('/acs5/variables.json')) {
+      return new Response(JSON.stringify({
+        variables: {
+          B01003_001E: { label: 'Estimate!!Total', concept: 'Total Population' },
+          B01002_001E: { label: 'Estimate!!Median age --!!Total:' },
+          B19013_001E: { label: 'Estimate!!Median household income in the past 12 months' },
+          B19301_001E: { label: 'Estimate!!Per capita income in the past 12 months' },
+          B25077_001E: { label: 'Estimate!!Median value (dollars)' },
+          B17001_001E: { label: 'Estimate!!Total:', concept: 'Poverty Status' },
+          B17001_002E: { label: 'Estimate!!Total:!!Income in the past 12 months below poverty level:' },
+        },
+      }), { status: 200 });
+    }
+    if (u.endsWith('/acs5/subject/variables.json')) {
+      return new Response(JSON.stringify({
+        variables: {
+          S1501_C02_014E: { label: `${p}High school graduate or higher` },
+          S1501_C02_015E: { label: `${p}Bachelor's degree or higher` },
+        },
+      }), { status: 200 });
+    }
+    if (u.includes('/acs5/subject?')) {
+      const isKy = u.includes('in=state:21');
+      return new Response(JSON.stringify([
+        ['NAME', 'S1501_C02_014E', 'S1501_C02_015E', 'state', 'county'],
+        isKy ? ['Synthetic KY', '84.0', '16.0', '21', '075'] : ['Synthetic TN', '91.0', '28.0', '47', '075'],
+      ]), { status: 200 });
+    }
+    if (u.includes('/acs5?')) {
+      const isKy = u.includes('in=state:21');
+      return new Response(JSON.stringify([
+        ['NAME', 'B01003_001E', 'B01002_001E', 'B19013_001E', 'B19301_001E', 'B25077_001E', 'B17001_001E', 'B17001_002E', 'state', 'county'],
+        isKy ? ['Synthetic KY', '6111', '41.0', '40000', '22000', '80000', '1000', '200', '21', '075']
+             : ['Synthetic TN', '28999', '37.5', '72000', '35000', '210000', '1000', '110', '47', '075'],
+      ]), { status: 200 });
+    }
+    throw new Error(`Unexpected URL: ${u}`);
+  };
+
+  try {
+    const m = await fetchCensus('SYNTHETIC_CENSUS_KEY', counties);
+    assert.equal(m['ky_075.population'].value, 6111, 'KY 21075 must keep its own population');
+    assert.equal(m['tn_075.population'].value, 28999, 'TN 47075 must keep its own population');
+    assert.equal(m['ky_075.pct_bachelors_or_higher'].value, 16.0);
+    assert.equal(m['tn_075.pct_bachelors_or_higher'].value, 28.0);
+    assert.equal(m['ky_075.population'].period_type, 'year_range');
+    assert.ok(requestedUrls.some((u) => u.includes('for=county:075&in=state:21')));
+    assert.ok(requestedUrls.some((u) => u.includes('for=county:075&in=state:47')));
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('3A N3: Schools adapter groups requests by state_fips across multiple states', async () => {
+  const districts = [
+    { key: 'ky_d', name: 'Synthetic KY Schools', county: 'A', state: 'KY', state_fips: '21', leaid: '2100001' },
+    { key: 'tn_d', name: 'Synthetic TN Schools', county: 'B', state: 'TN', state_fips: '47', leaid: '4700001' },
+  ];
+  assert.deepEqual([...groupDistrictsByState(districts).keys()].sort(), ['21', '47']);
+  const origFetch = globalThis.fetch;
+  const urls = [];
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    urls.push(u);
+    if (u.includes('?fips=21')) {
+      return new Response(JSON.stringify({ results: [{ year: 2024, leaid: '2100001', enrollment: 500, teachers_total_fte: 40 }] }), { status: 200 });
+    }
+    if (u.includes('?fips=47')) {
+      return new Response(JSON.stringify({ results: [{ year: 2024, leaid: '4700001', enrollment: 1200, teachers_total_fte: 80 }] }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ results: [] }), { status: 200 });
+  };
+  try {
+    const m = await _fetchSchools(districts, 2024, { timeoutMs: 2000, totalBudgetMs: 5000, retries: 0 });
+    assert.equal(urls.length, 2, 'Expected exactly one request per state');
+    assert.equal(m['schools.ky_d.enrollment'].value, 500);
+    assert.equal(m['schools.tn_d.enrollment'].value, 1200);
+    assert.equal(m['schools.ky_d.enrollment'].period_type, 'school_year');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('3A period_type: parsePeriod and sanityCheck use explicit period_type instead of guessing', () => {
+  assert.equal(parsePeriod('2011-12', { periodType: 'school_year' })?.type, 'school_year');
+  assert.equal(parsePeriod('2011-12', { periodType: 'month' })?.type, 'month');
+  assert.equal(comparePeriods('2011-12', '2011-12', { periodTypeA: 'school_year', periodTypeB: 'month' }), null);
+  assert.equal(parsePeriod('2024-26', { periodType: 'school_year' }), null);
+  assert.equal(parsePeriod('2024', { periodType: 'month' }), null);
+
+  const badType = {
+    'river.population': {
+      value: 10000, unit: 'persons', period: '2020-2024', period_type: 'bogus',
+      source: 'S', source_url: 'https://www.census.gov/programs-surveys/acs', stale: false, dataset: 'census',
+    },
+  };
+  assert.ok(sanityCheck(badType, {}, { countyKeys: ['river'] }).some((p) => /invalid period_type/.test(p)));
+});
+
+test('3A builder: failed build (bad config or missing data) throws and leaves outDir absent/untouched', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'twky-buildfail-'));
+  try {
+    const badBuild = path.join(dir, 'bad-build');
+    mkdirSync(badBuild);
+    writeFileSync(path.join(badBuild, 'config.json'), JSON.stringify({ id: 'bad', counties: [] }));
+    const outDir = path.join(dir, '_site');
+    assert.throws(() => buildSite({ buildDir: badBuild, outDir }), /counties: must be a non-empty array/);
+    assert.equal(existsSync(outDir), false, 'Failed build must not leave partial _site/');
+
+    // Missing data.json also fails cleanly without touching existing outDir
+    const noDataBuild = path.join(dir, 'nodata');
+    mkdirSync(noDataBuild);
+    writeFileSync(path.join(noDataBuild, 'config.json'), readFileSync(path.join(ROOT, 'builds', 'sample', 'config.json')));
+    assert.throws(() => buildSite({ buildDir: noDataBuild, outDir }), /Data file not found/);
+    assert.equal(existsSync(outDir), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('3A workflows: pages.yml build step runs locally in a separate clone and publishes only EDP site + /data/data.json', () => {
+  const pagesYml = readFileSync(new URL('../.github/workflows/pages.yml', import.meta.url), 'utf8');
+  const buildMatch = pagesYml.match(/- name: Build site\s*\n\s*run:\s*(.+)/);
+  assert.ok(buildMatch, 'Expected Build site step in pages.yml');
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'twky-pages-step-'));
+  try {
+    // Run the exact pages.yml build command inside a clean working copy (independent job workspace)
+    execFileSync('git', ['clone', '--quiet', ROOT, dir], { stdio: 'pipe' });
+    execFileSync('bash', ['-euo', 'pipefail', '-c', buildMatch[1].trim()], { cwd: dir, stdio: 'pipe' });
+    const siteDir = path.join(dir, '_site');
+    assert.ok(existsSync(path.join(siteDir, 'index.html')));
+    assert.ok(existsSync(path.join(siteDir, 'sw.js')));
+    assert.ok(existsSync(path.join(siteDir, 'data', 'data.json')));
+    assert.ok(!existsSync(path.join(siteDir, 'data', 'sites.json')), 'sites.json must not be published');
+    assert.ok(!readFileSync(path.join(siteDir, 'index.html'), 'utf8').includes('Sample data'), 'Sample build must not be published');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

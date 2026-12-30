@@ -63,7 +63,7 @@ function png(size, scale) {
   ]);
 }
 
-const out = new URL('../assets/icons/', import.meta.url);
+const out = new URL('./assets/icons/', import.meta.url);
 writeFileSync(new URL('icon-192.png', out), png(192, 1));
 writeFileSync(new URL('icon-512.png', out), png(512, 1));
 writeFileSync(new URL('icon-maskable-512.png', out), png(512, 0.8)); // inside the maskable safe zone

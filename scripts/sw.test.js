@@ -1,15 +1,33 @@
-// Service worker unit tests (no browser, no network, no API keys needed).
+// Service worker, site builder, and unbranded base unit tests (no browser, no network, no API keys).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import {
+  cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync,
+} from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
+import { buildSite } from '../base/core/build.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SW_PATH = path.join(ROOT, 'sw.js');
+const EDP_BUILD_DIR = path.join(ROOT, 'builds', 'fulton-hickman');
+const SAMPLE_BUILD_DIR = path.join(ROOT, 'builds', 'sample');
+const FIXTURE_DATA = path.join(ROOT, 'scripts', 'fixtures', 'data-2026-12-05.json');
+
+const TMP_ROOT = mkdtempSync(path.join(os.tmpdir(), 'twky-sw-test-'));
+const BUILT_EDP_DIR = path.join(TMP_ROOT, 'edp-site');
+const BUILT_SAMPLE_DIR = path.join(TMP_ROOT, 'sample-site');
+const edpBuild = buildSite({ buildDir: EDP_BUILD_DIR, outDir: BUILT_EDP_DIR, dataFile: FIXTURE_DATA });
+const sampleBuild = buildSite({ buildDir: SAMPLE_BUILD_DIR, outDir: BUILT_SAMPLE_DIR });
+const SW_PATH = path.join(BUILT_EDP_DIR, 'sw.js');
+
+test.after(() => {
+  rmSync(TMP_ROOT, { recursive: true, force: true });
+});
 
 export function createSwHarness({
+  swPath = SW_PATH,
   scope = 'https://example.org/thinkwestky-data/',
   initialCaches = {},
   fetchImpl,
@@ -97,8 +115,10 @@ export function createSwHarness({
     URL,
     Promise,
     console,
+    encodeURIComponent,
+    Set,
   });
-  const code = readFileSync(SW_PATH, 'utf8');
+  const code = readFileSync(swPath, 'utf8');
   vm.runInContext(code, context, { filename: 'sw.js' });
 
   async function dispatchLifecycle(type) {
@@ -120,7 +140,6 @@ export function createSwHarness({
     };
     for (const fn of listeners.get('fetch') || []) fn(ev);
     const response = responsePromise ? await responsePromise : undefined;
-    // Simulate browser consuming the response body before background work finishes
     const bodyText = response ? await response.text() : null;
     await Promise.all(waits);
     return { response, bodyText };
@@ -131,17 +150,17 @@ export function createSwHarness({
 
 test('baseline: every file in sw.js SHELL and manifest.webmanifest exists on disk', () => {
   const swSource = readFileSync(SW_PATH, 'utf8');
-  const m = swSource.match(/const SHELL = \[([\s\S]*?)\];/);
+  const m = swSource.match(/const SHELL = (\[[\s\S]*?\]);/);
   assert.ok(m, 'SHELL array not found in sw.js');
-  const shellPaths = [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]);
+  const shellPaths = JSON.parse(m[1]);
   assert.ok(shellPaths.length >= 9);
   for (const rel of shellPaths) {
-    const full = rel === './' ? path.join(ROOT, 'index.html') : path.join(ROOT, rel);
+    const full = rel === './' ? path.join(BUILT_EDP_DIR, 'index.html') : path.join(BUILT_EDP_DIR, rel);
     assert.ok(existsSync(full), `Missing SHELL asset: ${rel}`);
   }
-  const manifest = JSON.parse(readFileSync(path.join(ROOT, 'manifest.webmanifest'), 'utf8'));
+  const manifest = JSON.parse(readFileSync(path.join(BUILT_EDP_DIR, 'manifest.webmanifest'), 'utf8'));
   for (const icon of manifest.icons) {
-    assert.ok(existsSync(path.join(ROOT, icon.src)), `Missing manifest icon: ${icon.src}`);
+    assert.ok(existsSync(path.join(BUILT_EDP_DIR, icon.src)), `Missing manifest icon: ${icon.src}`);
   }
 });
 
@@ -182,13 +201,16 @@ test('N2: activate preserves other projects caches on the same origin and scopes
       'other-project-data': {
         'https://example.org/other-project/data/data.json': new Response('{"metrics":{}}'),
       },
-      'thinkwestky-thinkwestky-data-shell-v0': {
+      'thinkwestky::thinkwestky-data::shell::v-old000000000': {
         [`${scope}index.html`]: new Response('old-shell'),
+      },
+      'thinkwestky-thinkwestky-data-shell-v3': {
+        [`${scope}index.html`]: new Response('legacy-v3-shell'),
       },
     },
     fetchImpl: async (req) => {
       if (req.url.endsWith('data/data.json')) {
-        return new Response(JSON.stringify({ generated: '2026-12-05T19:54:44Z', metrics: {} }), { status: 200 });
+        return new Response(JSON.stringify({ generated: '2026-12-05T19:54:44Z', metrics: { 'fulton.labor_force': { value: 2554 } } }), { status: 200 });
       }
       return new Response(`fresh:${req.url}`, { status: 200 });
     },
@@ -200,12 +222,63 @@ test('N2: activate preserves other projects caches on the same origin and scopes
   const keys = await sw.caches.keys();
   assert.ok(keys.includes('other-project-shell-v1'), `Deleted sibling cache! Keys: ${keys.join(', ')}`);
   assert.ok(keys.includes('other-project-data'), `Deleted sibling data cache! Keys: ${keys.join(', ')}`);
-  assert.ok(!keys.includes('thinkwestky-thinkwestky-data-shell-v0'), 'Failed to clean up own stale shell cache');
+  assert.ok(!keys.includes('thinkwestky::thinkwestky-data::shell::v-old000000000'), 'Failed to clean up own stale shell cache');
+  assert.ok(!keys.includes('thinkwestky-thinkwestky-data-shell-v3'), 'Failed to clean up own legacy v3 cache');
   const ownKeys = keys.filter((k) => !k.startsWith('other-project-'));
-  assert.ok(ownKeys.length >= 1 && ownKeys.every((k) => k.startsWith('thinkwestky-')), `Expected thinkwestky- prefixed caches, got: ${ownKeys.join(', ')}`);
+  assert.ok(ownKeys.length >= 1 && ownKeys.every((k) => k.startsWith('thinkwestky::thinkwestky-data::')), `Expected scoped caches, got: ${ownKeys.join(', ')}`);
 
   const { bodyText } = await sw.dispatchFetch(`${scope}assets/js/app.js`);
   assert.equal(bodyText, `fresh:${scope}assets/js/app.js`, 'Lookup leaked across unrelated cache');
+});
+
+test('3A O2: /a/ service worker never shares or deletes /a-test/ caches (new or legacy)', async () => {
+  const scopeA = 'https://example.org/a/';
+  const sw = createSwHarness({
+    scope: scopeA,
+    initialCaches: {
+      // Another deployment at /a-test/ using both new :: and legacy v3 naming
+      'thinkwestky::a-test::shell::v-abc123456789': {
+        'https://example.org/a-test/index.html': new Response('a-test-shell'),
+      },
+      'thinkwestky::a-test::data': {
+        'https://example.org/a-test/data/data.json': new Response('{"metrics":{"x":{"value":1}}}'),
+      },
+      'thinkwestky-a-test-shell-v3': {
+        'https://example.org/a-test/index.html': new Response('a-test-legacy-v3'),
+      },
+      'thinkwestky-a-test-data': {
+        'https://example.org/a-test/data/data.json': new Response('{"metrics":{"x":{"value":2}}}'),
+      },
+      // Own old caches at /a/ that SHOULD be cleaned up by exact name / scoped prefix
+      'thinkwestky::a::shell::v-000000000000': {
+        [`${scopeA}index.html`]: new Response('a-old-shell'),
+      },
+      'thinkwestky-a-shell-v3': {
+        [`${scopeA}index.html`]: new Response('a-legacy-v3'),
+      },
+      'thinkwestky-a-data': {
+        [`${scopeA}data/data.json`]: new Response('{"metrics":{"fulton.labor_force":{"value":2554}}}'),
+      },
+    },
+    fetchImpl: async (req) => {
+      if (req.url.endsWith('data/data.json')) {
+        return new Response(JSON.stringify({ generated: '2026-12-05T19:54:44Z', metrics: { 'fulton.labor_force': { value: 2554 } } }), { status: 200 });
+      }
+      return new Response(`fresh:${req.url}`, { status: 200 });
+    },
+  });
+
+  await sw.dispatchLifecycle('install');
+  await sw.dispatchLifecycle('activate');
+
+  const keys = await sw.caches.keys();
+  assert.ok(keys.includes('thinkwestky::a-test::shell::v-abc123456789'), 'Deleted /a-test/ new shell cache!');
+  assert.ok(keys.includes('thinkwestky::a-test::data'), 'Deleted /a-test/ new data cache!');
+  assert.ok(keys.includes('thinkwestky-a-test-shell-v3'), 'Deleted /a-test/ legacy v3 shell cache!');
+  assert.ok(keys.includes('thinkwestky-a-test-data'), 'Deleted /a-test/ legacy v3 data cache!');
+  assert.ok(!keys.includes('thinkwestky::a::shell::v-000000000000'), 'Did not delete own old shell cache');
+  assert.ok(!keys.includes('thinkwestky-a-shell-v3'), 'Did not delete own exact legacy v3 shell cache');
+  assert.ok(!keys.includes('thinkwestky-a-data'), 'Did not delete own exact legacy data cache');
 });
 
 test('H1: staleWhileRevalidate saves new data.json and notifies open clients when cached body is consumed', async () => {
@@ -230,17 +303,14 @@ test('H1: staleWhileRevalidate saves new data.json and notifies open clients whe
   await sw.dispatchLifecycle('install');
   await sw.dispatchLifecycle('activate');
 
-  // Visit 1 under SW: caches v1
   const r1 = await sw.dispatchFetch(`${scope}data/data.json`);
   assert.equal(JSON.parse(r1.bodyText).metrics['fulton.labor_force'].value, 2554);
 
-  // Server updates to v2; Visit 2 returns v1 immediately, then caches v2 and notifies clients
   currentData = v2;
   const r2 = await sw.dispatchFetch(`${scope}data/data.json`);
   assert.equal(JSON.parse(r2.bodyText).metrics['fulton.labor_force'].value, 2554);
   assert.deepEqual(messages.map((m) => m.type), ['data-updated']);
 
-  // Visit 3 immediately receives v2 from cache
   const r3 = await sw.dispatchFetch(`${scope}data/data.json`);
   assert.equal(JSON.parse(r3.bodyText).metrics['fulton.labor_force'].value, 2777);
 });
@@ -263,7 +333,6 @@ test('H2: install pre-caches data.json so offline fetch succeeds after a single 
   await sw.dispatchLifecycle('install');
   await sw.dispatchLifecycle('activate');
 
-  // Go offline immediately without a second online visit
   online = false;
   const { response, bodyText } = await sw.dispatchFetch(`${scope}data/data.json`);
   assert.equal(response.status, 200);
@@ -291,24 +360,20 @@ test('M1: sw.js ignores captive-portal HTML and malformed JSON 200 OK in install
   await sw.dispatchLifecycle('install');
   await sw.dispatchLifecycle('activate');
 
-  // Captive portal returns 200 OK HTML
   replyBody = '<html><body>Sign in to Airport Wi-Fi</body></html>';
   replyType = 'text/html';
   const r1 = await sw.dispatchFetch(`${scope}data/data.json`);
   assert.equal(JSON.parse(r1.bodyText).metrics['fulton.labor_force'].value, 2554);
   assert.equal(messages.length, 0, 'Must not broadcast data-updated for HTML response');
 
-  // Malformed schema JSON (missing metrics object)
   replyBody = '{"status":"maintenance"}';
   replyType = 'application/json';
   await sw.dispatchFetch(`${scope}data/data.json`);
   assert.equal(messages.length, 0, 'Must not broadcast data-updated for JSON without metrics');
 
-  // Subsequent request still serves valid cached v1 (cache was not poisoned)
   const r2 = await sw.dispatchFetch(`${scope}data/data.json`);
   assert.equal(JSON.parse(r2.bodyText).metrics['fulton.labor_force'].value, 2554);
 
-  // Install with captive-portal HTML must not cache it
   const swBadInstall = createSwHarness({
     scope,
     fetchImpl: async (req) => {
@@ -319,7 +384,7 @@ test('M1: sw.js ignores captive-portal HTML and malformed JSON 200 OK in install
     },
   });
   await swBadInstall.dispatchLifecycle('install');
-  const dataCache = await swBadInstall.caches.open('thinkwestky-thinkwestky-data-data');
+  const dataCache = await swBadInstall.caches.open('thinkwestky::thinkwestky-data::data');
   assert.equal(await dataCache.match(`${scope}data/data.json`), undefined, 'Install cached HTML portal as data.json');
 });
 
@@ -340,30 +405,32 @@ test('L2: install fetches all SHELL files with cache: reload and includes all ap
   const urls = shellCalls.map((c) => c.url);
   assert.ok(urls.includes(`${scope}assets/icons/apple-touch-icon.png`), 'Missing apple-touch-icon.png in SHELL');
   assert.ok(urls.includes(`${scope}assets/icons/icon-maskable-512.png`), 'Missing icon-maskable-512.png in SHELL');
+  assert.ok(urls.includes(`${scope}assets/site-config.json`), 'Missing assets/site-config.json in SHELL');
   for (const call of shellCalls) {
     assert.equal(call.cache, 'reload', `Expected cache: 'reload' for ${call.url}, got ${call.cache}`);
   }
 });
 
-test('B4 (45-day notice): index.html includes stale-notice element and app.js checks last_checked || generated', () => {
-  const html = readFileSync(path.join(ROOT, 'index.html'), 'utf8');
-  const js = readFileSync(path.join(ROOT, 'assets/js/app.js'), 'utf8');
+test('B4 (45-day notice): built index.html includes stale-notice element and app.js checks last_checked || generated', () => {
+  const html = readFileSync(path.join(BUILT_EDP_DIR, 'index.html'), 'utf8');
+  const js = readFileSync(path.join(BUILT_EDP_DIR, 'assets/js/app.js'), 'utf8');
   assert.match(html, /id="stale-notice"/);
   assert.match(js, /last_checked\s*\|\|\s*data\.generated/);
 });
 
-test('C1 (M8): index.html has strict CSP without frame-ancestors and app.js validates https URLs without inline style attributes', () => {
-  const html = readFileSync(path.join(ROOT, 'index.html'), 'utf8');
-  const js = readFileSync(path.join(ROOT, 'assets/js/app.js'), 'utf8');
+test('C1 (M8): built index.html has strict CSP without frame-ancestors and app.js validates https URLs without inline style attributes', () => {
+  const html = readFileSync(path.join(BUILT_EDP_DIR, 'index.html'), 'utf8');
+  const js = readFileSync(path.join(BUILT_EDP_DIR, 'assets/js/app.js'), 'utf8');
   assert.match(html, /http-equiv="Content-Security-Policy"/i, 'Missing CSP meta tag');
   assert.match(html, /style-src 'self'/, 'CSP must restrict style-src to self');
   assert.doesNotMatch(html, /unsafe-inline/, 'CSP must not allow unsafe-inline');
+  assert.doesNotMatch(html, /frame-ancestors/i, 'CSP must allow iframe embedding');
   assert.doesNotMatch(js, /style="background:/, 'Tooltip must set colors via DOM, not inline style attribute');
   assert.match(js, /protocol\s*===\s*'https:'/, 'app.js must allow only https: source URLs');
 });
 
 test('C2 (M9): app.js neutralizes CSV formulas, quotes carriage returns, and keeps real negative numbers', () => {
-  const js = readFileSync(path.join(ROOT, 'assets/js/app.js'), 'utf8');
+  const js = readFileSync(path.join(BUILT_EDP_DIR, 'assets/js/app.js'), 'utf8');
   const m = js.match(/function csvField\([\s\S]*?\n  \}/);
   assert.ok(m, 'Expected csvField function in app.js');
   const fn = vm.runInNewContext(`(${m[0]})`);
@@ -378,9 +445,9 @@ test('C2 (M9): app.js neutralizes CSV formulas, quotes carriage returns, and kee
   assert.equal(fn('Fulton County, KY'), '"Fulton County, KY"');
 });
 
-test('C3 (O3): sw.js rejects empty metrics ({}) in install and staleWhileRevalidate and bumps VERSION to v3', async () => {
+test('C3 (O3): sw.js rejects empty metrics ({}) in install and staleWhileRevalidate and sets automatic hashed VERSION', async () => {
   const swSource = readFileSync(SW_PATH, 'utf8');
-  assert.match(swSource, /const VERSION = 'v3';/, 'Expected sw.js VERSION bumped to v3');
+  assert.match(swSource, /const VERSION = "v-[0-9a-f]{12}";/, 'Expected automatic deterministic hashed VERSION in built sw.js');
 
   const scope = 'https://example.org/thinkwestky-data/';
   const v1 = JSON.stringify({ generated: '2026-12-05T19:54:44Z', metrics: { 'fulton.labor_force': { value: 2554 } } });
@@ -397,7 +464,6 @@ test('C3 (O3): sw.js rejects empty metrics ({}) in install and staleWhileRevalid
   await sw.dispatchLifecycle('install');
   await sw.dispatchLifecycle('activate');
 
-  // Empty metrics object must be treated as invalid and never replace cached v1
   reply = JSON.stringify({ generated: '2027-01-05T12:00:00Z', metrics: {} });
   await sw.dispatchFetch(`${scope}data/data.json`);
   assert.equal(messages.length, 0, 'Must not broadcast data-updated for empty metrics');
@@ -405,7 +471,6 @@ test('C3 (O3): sw.js rejects empty metrics ({}) in install and staleWhileRevalid
   const r2 = await sw.dispatchFetch(`${scope}data/data.json`);
   assert.equal(JSON.parse(r2.bodyText).metrics['fulton.labor_force'].value, 2554, 'Must keep last good cached copy');
 
-  // Install with empty metrics must not cache it
   const swEmptyInstall = createSwHarness({
     scope,
     fetchImpl: async (req) => {
@@ -414,34 +479,164 @@ test('C3 (O3): sw.js rejects empty metrics ({}) in install and staleWhileRevalid
     },
   });
   await swEmptyInstall.dispatchLifecycle('install');
-  const dataCache = await swEmptyInstall.caches.open('thinkwestky-thinkwestky-data-data');
+  const dataCache = await swEmptyInstall.caches.open('thinkwestky::thinkwestky-data::data');
   assert.equal(await dataCache.match(`${scope}data/data.json`), undefined, 'Install must not cache empty metrics');
 });
 
-test('C4 (M10): style.css uses darker red for .btn-contact, keeps brand red for decoration, and uses white focus outline in .cta', () => {
-  const css = readFileSync(path.join(ROOT, 'assets/css/style.css'), 'utf8');
-  assert.match(css, /--red:\s*#f5333f;/, 'Must keep #f5333f for decoration');
-  assert.match(css, /--red-ink:\s*#c8202b;/, 'Must keep #c8202b token');
-  assert.match(css, /\.btn-contact\s*\{[^}]*background:\s*var\(--red-ink\)/, '.btn-contact must use var(--red-ink)');
-  assert.match(css, /\.cta\s+:focus-visible\s*\{[^}]*outline-color:\s*#fff/, '.cta focus-visible must use white outline');
+test('C4 (M10): EDP theme.css uses darker red for .btn-contact, keeps brand red for decoration, and base style.css uses white focus outline in .cta', () => {
+  const baseCss = readFileSync(path.join(BUILT_EDP_DIR, 'assets/css/style.css'), 'utf8');
+  const themeCss = readFileSync(path.join(BUILT_EDP_DIR, 'assets/css/theme.css'), 'utf8');
+  assert.match(themeCss, /--accent-2:\s*#f5333f;/, 'Must keep #f5333f for decoration in EDP theme');
+  assert.match(themeCss, /--accent-2-ink:\s*#c8202b;/, 'Must keep #c8202b token in EDP theme');
+  assert.match(baseCss, /\.btn-contact\s*\{[^}]*background:\s*var\(--accent-2-ink\)/, '.btn-contact must use var(--accent-2-ink)');
+  assert.match(baseCss, /\.cta\s+:focus-visible\s*\{[^}]*outline-color:\s*#fff/, '.cta focus-visible must use white outline');
 });
 
 test('C5 (M11): chart computes right padding wide enough to keep end-labels inside viewBox', () => {
-  const js = readFileSync(path.join(ROOT, 'assets/js/app.js'), 'utf8');
+  const js = readFileSync(path.join(BUILT_EDP_DIR, 'assets/js/app.js'), 'utf8');
   assert.doesNotMatch(js, /const pad = \{ t: 16, r: 108,/, 'pad.r must not stay hardcoded at 108px');
   assert.match(js, /minTickPx/, 'R4: chart must thin interior x-axis year ticks on narrow screens');
 });
 
 test('C6 (L4): app.js removes dead SVGNS, guards getScreenCTM, and validates numeric values/dates', () => {
-  const js = readFileSync(path.join(ROOT, 'assets/js/app.js'), 'utf8');
+  const js = readFileSync(path.join(BUILT_EDP_DIR, 'assets/js/app.js'), 'utf8');
   assert.doesNotMatch(js, /\bSVGNS\b/, 'Unused SVGNS constant should be removed');
   assert.match(js, /if\s*\(!ctm\)\s*return/, 'wireChart must guard null getScreenCTM()');
   assert.match(js, /Number\.isNaN\(d\.getTime\(\)\)/, 'render must guard Invalid Date for generated');
 });
 
-test('C9 (L3): app.js recognizes schools by dataset and formats 2011-12 as school year, not December 2011', () => {
-  const js = readFileSync(path.join(ROOT, 'assets/js/app.js'), 'utf8');
-  assert.match(js, /m\.dataset\s*===\s*'schools'/, 'asOf must identify school metrics by dataset as well as unit');
-  assert.match(js, /function fmtPeriod\(p,\s*isSchool\s*=\s*false\)/, 'fmtPeriod must accept isSchool guard');
+test('C9 (L3): app.js uses period_type and recognizes schools without misformatting 2011-12 as December 2011', () => {
+  const js = readFileSync(path.join(BUILT_EDP_DIR, 'assets/js/app.js'), 'utf8');
+  assert.match(js, /period_type/, 'app.js must use explicit period_type');
+  assert.match(js, /m\?\.dataset\s*===\s*'schools'/, 'fallback must still recognize pre-3A school dataset');
   assert.doesNotMatch(js, /\.map\(fmtPeriod\)/, 'R3: fmtPeriod must not be passed directly to .map()');
+});
+
+// ---------------------------------------------------------------- Stage 3A tests
+
+function walkFiles(dir) {
+  const out = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...walkFiles(full));
+    else if (entry.isFile()) out.push(full);
+  }
+  return out;
+}
+
+test('3A brand-leak: base/ and built sample site contain zero EDP names, places, colors, contact details, logo, or font', () => {
+  const forbidden = [
+    /\bfulton\b/i,
+    /\bhickman\b/i,
+    /\bkentucky\b/i,
+    /thinkwestky/i,
+    /\bedp\b/i,
+    /270-970-2170/,
+    /director@/i,
+    /montserrat/i,
+    /#1a428a/i,
+    /#12306a/i,
+    /#f5333f/i,
+    /#c8202b/i,
+    /#a11822/i,
+    /#eef2f9/i,
+    /logo\.svg/i,
+    /\b21075\b/,
+    /\b21105\b/,
+    /\b2102100\b/,
+    /\b2102070\b/,
+    /\b2102790\b/,
+    /builds\//,
+  ];
+  const targets = [
+    ...walkFiles(path.join(ROOT, 'base')),
+    ...walkFiles(BUILT_SAMPLE_DIR),
+  ];
+  assert.ok(targets.length >= 15, 'Expected base/ and built sample files to scan');
+  const hits = [];
+  for (const file of targets) {
+    const text = readFileSync(file, 'utf8');
+    for (const re of forbidden) {
+      if (re.test(text)) hits.push(`${path.relative(ROOT, file)} matched ${re}`);
+    }
+  }
+  assert.deepEqual(hits, [], `EDP branding leaked into base/ or sample site:\n  - ${hits.join('\n  - ')}`);
+});
+
+test('3A auto-hash: SW version is deterministic, ignores data.json changes, and changes on config or page edits', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'twky-hash-'));
+  try {
+    const bCopy = path.join(dir, 'build');
+    cpSync(SAMPLE_BUILD_DIR, bCopy, { recursive: true });
+
+    const out1 = path.join(dir, 'out1');
+    const out2 = path.join(dir, 'out2');
+    const r1 = buildSite({ buildDir: bCopy, outDir: out1 });
+    const r2 = buildSite({ buildDir: bCopy, outDir: out2 });
+    assert.equal(r1.version, r2.version, 'Same input must produce identical SW version');
+
+    // Change data/data.json only -> SW version MUST stay identical
+    const dataPath = path.join(bCopy, 'data', 'data.json');
+    const dataObj = JSON.parse(readFileSync(dataPath, 'utf8'));
+    dataObj.metrics['river.labor_force'].value = 6100;
+    dataObj.metrics['river.employed'].value = 5830;
+    writeFileSync(dataPath, JSON.stringify(dataObj, null, 2));
+    const rDataChanged = buildSite({ buildDir: bCopy, outDir: path.join(dir, 'out3') });
+    assert.equal(rDataChanged.version, r1.version, 'data.json change must NOT change SW version');
+
+    // Change config.json (e.g. accent color) -> SW version MUST change
+    const cfgPath = path.join(bCopy, 'config.json');
+    const cfgObj = JSON.parse(readFileSync(cfgPath, 'utf8'));
+    cfgObj.theme = { accent: '#115533' };
+    writeFileSync(cfgPath, JSON.stringify(cfgObj, null, 2));
+    const rCfgChanged = buildSite({ buildDir: bCopy, outDir: path.join(dir, 'out4') });
+    assert.notEqual(rCfgChanged.version, r1.version, 'config.json change MUST change SW version');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('3A config-only: adding a county, changing colors, hiding a section, and toggling header work via config.json alone', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'twky-cfgonly-'));
+  try {
+    // Plain sample default: no header, no logo, no contact, Sample data label, sources footer present
+    const sampleHtml = readFileSync(path.join(BUILT_SAMPLE_DIR, 'index.html'), 'utf8');
+    assert.doesNotMatch(sampleHtml, /<header class="site-header">/, 'Plain sample build must have no header');
+    assert.doesNotMatch(sampleHtml, /id="contact"/, 'Plain sample build must have no contact section');
+    assert.match(sampleHtml, /Sample data/, 'Sample build must be clearly labeled Sample data');
+    assert.match(sampleHtml, /<h2>Sources<\/h2>/, 'Sources footer must always show');
+
+    const bCopy = path.join(dir, 'build');
+    cpSync(SAMPLE_BUILD_DIR, bCopy, { recursive: true });
+    const cfgPath = path.join(bCopy, 'config.json');
+    const cfg = JSON.parse(readFileSync(cfgPath, 'utf8'));
+    // Add 3rd county, change accent color, hide schools section, turn header ON
+    cfg.counties.push({ key: 'summit', name: 'Summit County', short_name: 'Summit Co.', state: 'XX', fips: '99005' });
+    cfg.theme = { accent: '#0f5132' };
+    cfg.sections = ['workforce', 'history', 'demographics'];
+    cfg.header = { enabled: true, action: { label: 'Get help', href: 'https://example.org/help' } };
+    writeFileSync(cfgPath, JSON.stringify(cfg, null, 2));
+
+    const out = path.join(dir, 'out');
+    buildSite({ buildDir: bCopy, outDir: out });
+    const html = readFileSync(path.join(out, 'index.html'), 'utf8');
+    const theme = readFileSync(path.join(out, 'assets/css/theme.css'), 'utf8');
+    const runtime = JSON.parse(readFileSync(path.join(out, 'assets/site-config.json'), 'utf8'));
+
+    assert.equal(runtime.counties.length, 3, 'Adding a county via config must propagate to runtime site-config');
+    assert.match(theme, /--accent:\s*#0f5132;/, 'Color change must propagate to theme.css');
+    assert.doesNotMatch(html, /id="schools"/, 'Hiding schools section must remove it from HTML');
+    assert.match(html, /<header class="site-header">/, 'Enabling header via config must render header');
+    assert.match(html, /<h2>Sources<\/h2>/, 'Sources footer must still always show');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('3A sample build sanity: sample data passes manifest and asset checks', () => {
+  assert.ok(sampleBuild.files.includes('index.html'));
+  assert.ok(sampleBuild.files.includes('sw.js'));
+  assert.ok(sampleBuild.files.includes('data/data.json'));
+  assert.ok(edpBuild.files.includes('data/data.json'));
+  assert.ok(!edpBuild.files.some((f) => f.includes('sites.json')), 'sites.json must never be published');
 });

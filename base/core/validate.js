@@ -259,7 +259,7 @@ export function sanityCheck(
     );
     const maxRateDiff = 0.05 + countRoundingBand + 0.005;
     if (Math.abs(calc - rate) > maxRateDiff) {
-      problems.push(`${geo}: rate ${rate}% doesn't match ${un}/${lf} (${round(calc, 2)}%, max diff ${round(maxRateDiff, 3)}%)`);
+      problems.push(`${geo}: rate ${rate}% does not match ${un}/${lf} (${round(calc, 2)}%, max diff ${round(maxRateDiff, 3)}%)`);
     }
     checkDriftPct(`${geo}.labor_force`, metrics[`${geo}.labor_force`], cfg.drift.labor_force_pct);
   }

@@ -37,7 +37,7 @@ export function resolveCensusVars(baseVars, subjectVars) {
       const meta = dict[spec.code];
       if (!meta) throw new Error(`Census: variable ${spec.code} (${key}) missing from variables.json`);
       if (!spec.labelMatch.test(meta.label || '')) {
-        throw new Error(`Census: ${spec.code} label changed to "${meta.label}"`);
+        throw new Error(`Census: ${spec.code} no longer means ${key} (label: "${meta.label}")`);
       }
       if (spec.conceptMatch && !spec.conceptMatch.test(meta.concept || '')) {
         throw new Error(`Census: ${spec.code} concept changed to "${meta.concept}"`);
