@@ -881,3 +881,35 @@ test('B5 (M12): refresh.yml rebases with retries before pushing, fails on data.j
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('B6 (L5): workflows use least-privilege job permissions, env for outputs, 40-char pinned SHAs, and publish only data.json', () => {
+  const refresh = readFileSync(new URL('../.github/workflows/refresh.yml', import.meta.url), 'utf8');
+  const pages = readFileSync(new URL('../.github/workflows/pages.yml', import.meta.url), 'utf8');
+
+  // Top-level permissions must be empty {} in both workflows
+  assert.match(refresh, /^permissions:\s*\{\}\s*$/m, 'refresh.yml must set top-level permissions: {}');
+  assert.match(pages, /^permissions:\s*\{\}\s*$/m, 'pages.yml must set top-level permissions: {}');
+
+  // Refresh job should only have contents: write (not issues: write)
+  const refreshJob = refresh.slice(refresh.indexOf('\n  refresh:'), refresh.indexOf('\n  deploy:'));
+  assert.match(refreshJob, /contents:\s*write/);
+  assert.doesNotMatch(refreshJob, /issues:\s*write/);
+
+  // Every external action (uses: owner/repo@...) in both files must be pinned to a 40-char SHA
+  for (const [name, yml] of [['refresh.yml', refresh], ['pages.yml', pages]]) {
+    const uses = [...yml.matchAll(/uses:\s*([^\s#]+)/g)].map((m) => m[1]).filter((u) => !u.startsWith('./'));
+    assert.ok(uses.length > 0, `${name}: expected external uses`);
+    for (const u of uses) {
+      assert.match(u, /@[0-9a-f]{40}$/, `${name}: action not pinned to 40-char SHA: ${u}`);
+    }
+    // No ${{ ... }} interpolation directly inside shell run: blocks
+    const runs = [...yml.matchAll(/run:\s*\|\n((?: {10}.*\n|\n)*)/g)].map((m) => m[1]);
+    for (const r of runs) {
+      assert.doesNotMatch(r, /\$\{\{/, `${name}: direct \${{ }} interpolation found in run block`);
+    }
+  }
+
+  // pages.yml publishes only data/data.json from data/ (not data/sites.json)
+  assert.match(pages, /cp\s+data\/data\.json\s+_site\/data\/data\.json/);
+  assert.doesNotMatch(pages, /cp\s+-R[^\n]*\bdata\b\s+_site\//);
+});
