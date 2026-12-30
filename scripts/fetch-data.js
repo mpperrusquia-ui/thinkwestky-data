@@ -168,9 +168,10 @@ export async function fetchBls(seriesIds, apiKey, startYear, endYear) {
 export function indexSeries(data = []) {
   const idx = {};
   for (const d of data) {
+    if (d.value == null || String(d.value).trim() === '') continue;
     const value = Number(d.value);
-    if (d.value === '' || !Number.isFinite(value)) continue;
-    const month = /^M(\d\d)$/.exec(d.period)?.[1];
+    if (!Number.isFinite(value)) continue;
+    const month = /^M(0[1-9]|1[0-3])$/.exec(d.period)?.[1];
     if (!month) continue;
     const key = month === '13' ? d.year : `${d.year}-${month}`;
     idx[key] = { value, footnotes: (d.footnotes || []).map((f) => f.text).filter(Boolean) };
@@ -297,9 +298,10 @@ export function buildCensusMetrics(vintage, vars, baseRows, subjectRows) {
     const val = (k) => {
       const v = vars[k];
       const raw = (v.table === 'base' ? base : subject)[countyCode]?.[v.code];
-      const n = Number(raw);
+      const blank = raw == null || String(raw).trim() === '';
+      const n = blank ? NaN : Number(raw);
       // Census uses large negative sentinels (e.g. -666666666) for "no estimate".
-      if (raw == null || raw === '' || !Number.isFinite(n) || n < 0) {
+      if (blank || !Number.isFinite(n) || n < 0) {
         throw new Error(`Census: no usable value for ${v.code} in ${county.name} (${raw})`);
       }
       return n;
@@ -308,8 +310,12 @@ export function buildCensusMetrics(vintage, vars, baseRows, subjectRows) {
       if (v.helper) continue;
       metrics[`${key}.${k}`] = metric(val(k), v.unit, period, source, url, 'census', { series: v.code });
     }
+    const povUniverse = val('poverty_universe');
+    if (povUniverse <= 0) {
+      throw new Error(`Census: poverty universe must be positive in ${county.name} (${povUniverse})`);
+    }
     metrics[`${key}.poverty_rate`] = metric(
-      round((val('poverty_below') / val('poverty_universe')) * 100, 1), 'percent', period, source, url, 'census',
+      round((val('poverty_below') / povUniverse) * 100, 1), 'percent', period, source, url, 'census',
       { series: `${vars.poverty_below.code} / ${vars.poverty_universe.code}` },
     );
   }

@@ -449,3 +449,44 @@ test('A2 (O1): rejects older periods across BLS, Census, schools, and annual win
   sameAndNewer['schools.fulton_county.enrollment'].period = '2025-26';
   assert.deepEqual(sanityCheck(sameAndNewer, prev), []);
 });
+
+test('A3 (M6): blank, whitespace, or null never becomes 0 and BLS accepts only M01-M13', () => {
+  const idx = indexSeries([
+    { year: '2026', period: 'M10', value: '   ', footnotes: [] },
+    { year: '2026', period: 'M09', value: null, footnotes: [] },
+    { year: '2026', period: 'M08', value: undefined, footnotes: [] },
+    { year: '2026', period: 'M00', value: '5.0', footnotes: [] },
+    { year: '2026', period: 'M14', value: '5.0', footnotes: [] },
+    { year: '2026', period: 'M99', value: '5.0', footnotes: [] },
+    { year: '2026', period: 'M01', value: '4.5', footnotes: [] },
+    { year: '2025', period: 'M13', value: '4.8', footnotes: [] },
+  ]);
+  assert.deepEqual(Object.keys(idx).sort(), ['2025', '2026-01']);
+
+  const baseMeta = {
+    B01003_001E: { label: 'Estimate!!Total', concept: 'Total Population' },
+    B01002_001E: { label: 'Estimate!!Median age --!!Total:' },
+    B19013_001E: { label: 'Estimate!!Median household income in the past 12 months (in 2024 inflation-adjusted dollars)' },
+    B19301_001E: { label: 'Estimate!!Per capita income in the past 12 months (in 2024 inflation-adjusted dollars)' },
+    B25077_001E: { label: 'Estimate!!Median value (dollars)' },
+    B17001_001E: { label: 'Estimate!!Total:', concept: 'Poverty Status in the Past 12 Months by Sex by Age' },
+    B17001_002E: { label: 'Estimate!!Total:!!Income in the past 12 months below poverty level:' },
+  };
+  const p = 'Estimate!!Percent!!AGE BY EDUCATIONAL ATTAINMENT!!Population 25 years and over!!';
+  const subjMeta = {
+    S1501_C02_014E: { label: `${p}High school graduate or higher` },
+    S1501_C02_015E: { label: `${p}Bachelor's degree or higher` },
+  };
+  const vars = resolveCensusVars(baseMeta, subjMeta);
+  const baseRows = [
+    ['NAME', 'B01003_001E', 'B01002_001E', 'B19013_001E', 'B19301_001E', 'B25077_001E', 'B17001_001E', 'B17001_002E', 'state', 'county'],
+    ['Fulton County, Kentucky', '6409', '40.9', '38217', '21434', '79100', '1000', '226', '21', '075'],
+    ['Hickman County, Kentucky', '4439', '45.2', '60867', '32313', '115700', '1000', '205', '21', '105'],
+  ];
+  const subjWhitespace = [
+    ['NAME', 'S1501_C02_014E', 'S1501_C02_015E', 'state', 'county'],
+    ['Fulton County, Kentucky', '   ', '16.1', '21', '075'],
+    ['Hickman County, Kentucky', '85.6', '15.1', '21', '105'],
+  ];
+  assert.throws(() => buildCensusMetrics(2024, vars, baseRows, subjWhitespace), /no usable value/);
+});
