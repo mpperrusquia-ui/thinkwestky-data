@@ -2,8 +2,11 @@
 // data.json. Bump VERSION whenever a shell file (HTML, CSS, JS, icons) changes,
 // or returning visitors will keep the old copy.
 const VERSION = 'v1';
-const SHELL_CACHE = `shell-${VERSION}`;
-const DATA_CACHE = 'data';
+const PROJECT_ID = 'thinkwestky';
+const SCOPE_KEY = new URL(self.registration.scope).pathname.replace(/^\/|\/$/g, '').replace(/[^a-z0-9_-]+/gi, '_') || 'root';
+const CACHE_PREFIX = `${PROJECT_ID}-${SCOPE_KEY}-`;
+const SHELL_CACHE = `${CACHE_PREFIX}shell-${VERSION}`;
+const DATA_CACHE = `${CACHE_PREFIX}data`;
 
 const SHELL = [
   './',
@@ -31,7 +34,11 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== SHELL_CACHE && k !== DATA_CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(
+        keys
+          .filter((k) => k.startsWith(CACHE_PREFIX) && k !== SHELL_CACHE && k !== DATA_CACHE)
+          .map((k) => caches.delete(k)),
+      ))
       .then(() => self.clients.claim()),
   );
 });
@@ -48,11 +55,12 @@ self.addEventListener('fetch', (e) => {
   }
 
   e.respondWith(
-    caches.match(req, { ignoreSearch: true }).then((hit) => {
-      if (hit) return hit;
-      return fetch(req).catch(() =>
-        req.mode === 'navigate' ? caches.match(scoped('index.html')) : Response.error());
-    }),
+    caches.open(SHELL_CACHE).then((cache) =>
+      cache.match(req, { ignoreSearch: true }).then((hit) => {
+        if (hit) return hit;
+        return fetch(req).catch(() =>
+          req.mode === 'navigate' ? cache.match(scoped('index.html')) : Response.error());
+      })),
   );
 });
 

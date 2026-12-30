@@ -277,3 +277,38 @@ test('baseline: page renders all sections cleanly at 375px and 1280px with no er
     assert.deepEqual(consoleErrors, []);
   });
 });
+
+test('N2: activating sw.js does not delete another project caches on the same origin', async () => {
+  const staticHandler = makeStaticHandler({ prefix: '/thinkwestky-data' });
+  const handler = (req, res) => {
+    if (req.url.startsWith('/proj-a/')) {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end('<!doctype html><title>Project A</title><h1>Project A</h1>');
+      return;
+    }
+    staticHandler(req, res);
+  };
+
+  await withTestBrowser(handler, async ({ baseUrl, evalPage, navigate }) => {
+    await navigate(`${baseUrl}/proj-a/`);
+    await evalPage(`(async () => {
+      const s = await caches.open('proj-a-shell-v1');
+      await s.put(new URL('/proj-a/', location.href).href, new Response('proj-a-shell'));
+      const d = await caches.open('proj-a-data');
+      await d.put(new URL('/proj-a/data.json', location.href).href, new Response('{"metrics":{}}'));
+    })()`);
+
+    await navigate(`${baseUrl}/thinkwestky-data/`, 1000);
+    const result = await evalPage(`(async () => {
+      const reg = await navigator.serviceWorker.getRegistration('/thinkwestky-data/');
+      const keys = await caches.keys();
+      return { active: reg?.active?.state || null, keys };
+    })()`);
+
+    assert.equal(result.active, 'activated');
+    assert.ok(result.keys.includes('proj-a-shell-v1'), `Sibling shell cache deleted! Remaining: ${result.keys.join(', ')}`);
+    assert.ok(result.keys.includes('proj-a-data'), `Sibling data cache deleted! Remaining: ${result.keys.join(', ')}`);
+    const own = result.keys.filter((k) => !k.startsWith('proj-a-'));
+    assert.ok(own.length >= 1 && own.every((k) => k.startsWith('thinkwestky-')), `Expected prefixed cache names, got: ${own.join(', ')}`);
+  });
+});

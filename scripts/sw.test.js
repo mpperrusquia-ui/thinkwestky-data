@@ -169,3 +169,41 @@ test('baseline: sw.js installs shell files and serves them when offline', async 
   assert.equal(response.status, 200);
   assert.equal(bodyText, `body:${scope}assets/js/app.js`);
 });
+
+test('N2: activate preserves other projects caches on the same origin and scopes cache lookups', async () => {
+  const scope = 'https://example.org/thinkwestky-data/';
+  const sw = createSwHarness({
+    scope,
+    initialCaches: {
+      'other-project-shell-v1': {
+        'https://example.org/other-project/index.html': new Response('other-index'),
+        [`${scope}assets/js/app.js`]: new Response('wrong-project-app'),
+      },
+      'other-project-data': {
+        'https://example.org/other-project/data/data.json': new Response('{"metrics":{}}'),
+      },
+      'thinkwestky-thinkwestky-data-shell-v0': {
+        [`${scope}index.html`]: new Response('old-shell'),
+      },
+    },
+    fetchImpl: async (req) => {
+      if (req.url.endsWith('data/data.json')) {
+        return new Response(JSON.stringify({ generated: '2026-12-05T19:54:44Z', metrics: {} }), { status: 200 });
+      }
+      return new Response(`fresh:${req.url}`, { status: 200 });
+    },
+  });
+
+  await sw.dispatchLifecycle('install');
+  await sw.dispatchLifecycle('activate');
+
+  const keys = await sw.caches.keys();
+  assert.ok(keys.includes('other-project-shell-v1'), `Deleted sibling cache! Keys: ${keys.join(', ')}`);
+  assert.ok(keys.includes('other-project-data'), `Deleted sibling data cache! Keys: ${keys.join(', ')}`);
+  assert.ok(!keys.includes('thinkwestky-thinkwestky-data-shell-v0'), 'Failed to clean up own stale shell cache');
+  const ownKeys = keys.filter((k) => !k.startsWith('other-project-'));
+  assert.ok(ownKeys.length >= 1 && ownKeys.every((k) => k.startsWith('thinkwestky-')), `Expected thinkwestky- prefixed caches, got: ${ownKeys.join(', ')}`);
+
+  const { bodyText } = await sw.dispatchFetch(`${scope}assets/js/app.js`);
+  assert.equal(bodyText, `fresh:${scope}assets/js/app.js`, 'Lookup leaked across unrelated cache');
+});
