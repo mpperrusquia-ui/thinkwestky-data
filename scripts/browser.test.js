@@ -630,3 +630,34 @@ test('C4 (M10): header button uses #c8202b, decoration keeps #f5333f, and navy b
     assert.equal(styles.contactBorderTop, 'rgb(245, 51, 63)', 'Expected decorative #f5333f on .contact');
   });
 });
+
+test('C5 (M11): chart end-labels stay inside SVG bounds at 375px, 1280px, and print', async () => {
+  await withTestBrowser(makeStaticHandler(), async ({ baseUrl, cdp, sessionId, evalPage, navigate, setViewport }) => {
+    const assertInside = async (label) => {
+      const check = await evalPage(`(() => {
+        const svg = document.querySelector('svg.plot');
+        const sr = svg.getBoundingClientRect();
+        return [...svg.querySelectorAll('.end-label')].map((el) => {
+          const r = el.getBoundingClientRect();
+          return { text: el.textContent, right: r.right, svgRight: sr.right, top: r.top, svgTop: sr.top, bottom: r.bottom, svgBottom: sr.bottom };
+        });
+      })()`);
+      assert.equal(check.length, 4);
+      for (const l of check) {
+        assert.ok(l.right <= l.svgRight + 0.5, `${label}: "${l.text}" overflows right (${l.right.toFixed(1)} > ${l.svgRight.toFixed(1)})`);
+        assert.ok(l.top >= l.svgTop - 0.5, `${label}: "${l.text}" overflows top`);
+        assert.ok(l.bottom <= l.svgBottom + 0.5, `${label}: "${l.text}" overflows bottom`);
+      }
+    };
+    await setViewport(375, 812, true);
+    await navigate(`${baseUrl}/`, 800);
+    await assertInside('375px');
+
+    await setViewport(1280, 800, false);
+    await navigate(`${baseUrl}/`, 800);
+    await assertInside('1280px');
+
+    await cdp.send('Emulation.setEmulatedMedia', { media: 'print' }, sessionId);
+    await assertInside('print');
+  });
+});

@@ -425,3 +425,8 @@ test('C4 (M10): style.css uses darker red for .btn-contact, keeps brand red for 
   assert.match(css, /\.btn-contact\s*\{[^}]*background:\s*var\(--red-ink\)/, '.btn-contact must use var(--red-ink)');
   assert.match(css, /\.cta\s+:focus-visible\s*\{[^}]*outline-color:\s*#fff/, '.cta focus-visible must use white outline');
 });
+
+test('C5 (M11): chart computes right padding wide enough to keep end-labels inside viewBox', () => {
+  const js = readFileSync(path.join(ROOT, 'assets/js/app.js'), 'utf8');
+  assert.doesNotMatch(js, /const pad = \{ t: 16, r: 108,/, 'pad.r must not stay hardcoded at 108px');
+});

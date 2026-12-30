@@ -263,8 +263,12 @@
     const avail = document.querySelector('[data-render="history"]')?.clientWidth || 640;
     const W = Math.round(Math.max(300, Math.min(640, avail)));
     const H = W < 500 ? 240 : 300;
-    const pad = { t: 16, r: 108, b: 32, l: 36 };
-    const vals = years.flatMap((y) => SERIES.map((s) => get(s.key, y)?.value)).filter((v) => v != null);
+    const last = years.length - 1;
+    const endVals = SERIES.map((s) => ({ s, v: get(s.key, years[last])?.value }))
+      .filter((l) => typeof l.v === 'number' && Number.isFinite(l.v));
+    const maxEndChars = Math.max(0, ...endVals.map((l) => `${l.s.name} ${l.v.toFixed(1)}%`.length));
+    const pad = { t: 16, r: Math.max(126, Math.ceil(maxEndChars * 7.6) + 12), b: 32, l: 36 };
+    const vals = years.flatMap((y) => SERIES.map((s) => get(s.key, y)?.value)).filter((v) => typeof v === 'number' && Number.isFinite(v));
     if (!vals.length) return '';
     const yMax = Math.max(2, Math.ceil(Math.max(...vals) / 2) * 2);
     const x = (i) => pad.l + (years.length === 1 ? 0 : (i * (W - pad.l - pad.r)) / (years.length - 1));
@@ -278,22 +282,22 @@
     const xTicks = years.map((yr, i) => `<text class="tick" x="${x(i)}" y="${H - 10}" text-anchor="middle">${esc(yr)}</text>`).join('');
 
     const lines = SERIES.map((s) => {
-      const pts = years.map((yr, i) => [x(i), get(s.key, yr)?.value]).filter(([, v]) => v != null);
+      const pts = years.map((yr, i) => [x(i), get(s.key, yr)?.value]).filter(([, v]) => typeof v === 'number' && Number.isFinite(v));
       if (!pts.length) return '';
       const d = pts.map(([px, v], i) => `${i ? 'L' : 'M'}${px.toFixed(1)},${y(v).toFixed(1)}`).join('');
       const dots = pts.map(([px, v]) => `<circle cx="${px}" cy="${y(v)}" r="4" fill="${esc(s.color)}"/>`).join('');
       return `<g class="series"><path d="${d}" stroke="${esc(s.color)}"${s.dash ? ` stroke-dasharray="${esc(s.dash)}"` : ''}/>${dots}</g>`;
     }).join('');
 
-    // Direct labels at the line ends, nudged apart so they never collide.
-    const last = years.length - 1;
-    const labels = SERIES.map((s) => ({ s, v: get(s.key, years[last])?.value }))
-      .filter((l) => l.v != null)
+    // Direct labels at the line ends, nudged apart and clamped inside the SVG box.
+    const labels = endVals
       .map((l) => ({ ...l, ly: y(l.v) }))
       .sort((a, b) => a.ly - b.ly);
     for (let i = 1; i < labels.length; i++) labels[i].ly = Math.max(labels[i].ly, labels[i - 1].ly + 15);
     const overflow = labels.length ? labels[labels.length - 1].ly - (H - pad.b) : 0;
     if (overflow > 0) labels.forEach((l) => (l.ly -= overflow));
+    const topOverflow = labels.length ? pad.t - labels[0].ly : 0;
+    if (topOverflow > 0) labels.forEach((l) => (l.ly += topOverflow));
     const endLabels = labels.map((l) => `<text class="end-label" x="${x(last) + 10}" y="${l.ly + 4}">${esc(l.s.name)} ${l.v.toFixed(1)}%</text>`).join('');
 
     const first = years[0], lastYr = years[last];
