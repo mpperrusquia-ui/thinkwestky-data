@@ -582,9 +582,48 @@ test('A4 (M3): blocks NaN/missing labor parts, enforces Census/school limits and
     now: new Date('2027-01-15T00:00:00Z'),
   }).length > 0);
 
-  // config/validation-overrides.json exists and is empty by default
+  // config/validation-overrides.json must have valid structure (empty, valid, or expired entries)
   const cfg = JSON.parse(readFileSync(new URL('../config/validation-overrides.json', import.meta.url), 'utf8'));
-  assert.deepEqual(cfg.overrides, []);
+  validateOverridesConfig(cfg);
+});
+
+function validateOverridesConfig(cfg) {
+  assert.ok(cfg && typeof cfg === 'object' && !Array.isArray(cfg), 'validation-overrides.json must be a JSON object');
+  assert.ok(Array.isArray(cfg.overrides), 'validation-overrides.json must have an overrides array');
+  for (const [i, o] of cfg.overrides.entries()) {
+    assert.ok(o && typeof o === 'object' && !Array.isArray(o), `override[${i}] must be an object`);
+    assert.ok(typeof o.metric === 'string' && o.metric.trim().length > 0, `override[${i}] missing metric`);
+    assert.ok(typeof o.period === 'string' && o.period.trim().length > 0, `override[${i}] missing period`);
+    assert.ok(typeof o.value === 'number' && Number.isFinite(o.value), `override[${i}] value must be a finite number`);
+    assert.ok(typeof o.reason === 'string' && o.reason.trim().length > 0, `override[${i}] missing reason`);
+    assert.ok(typeof o.expires === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(o.expires) && !Number.isNaN(Date.parse(`${o.expires}T00:00:00Z`)), `override[${i}] expires must be YYYY-MM-DD`);
+  }
+}
+
+test('R2: validation-overrides.json validator accepts empty, valid, and expired entries and rejects malformed ones', () => {
+  validateOverridesConfig({ overrides: [] });
+  validateOverridesConfig({
+    overrides: [{
+      metric: 'fulton.population',
+      period: '2021-2025',
+      value: 9000,
+      reason: 'Confirmed boundary change',
+      expires: '2027-06-01',
+    }],
+  });
+  validateOverridesConfig({
+    overrides: [{
+      metric: 'fulton.population',
+      period: '2020-2024',
+      value: 6409,
+      reason: 'Historical entry now expired',
+      expires: '2020-01-01',
+    }],
+  });
+  assert.throws(() => validateOverridesConfig({ overrides: 'bad' }));
+  assert.throws(() => validateOverridesConfig({ overrides: [{ metric: 'fulton.population', period: '2021-2025', value: '9000', reason: 'bad type', expires: '2027-06-01' }] }));
+  assert.throws(() => validateOverridesConfig({ overrides: [{ metric: 'fulton.population', period: '2021-2025', value: 9000, reason: '', expires: '2027-06-01' }] }));
+  assert.throws(() => validateOverridesConfig({ overrides: [{ metric: 'fulton.population', period: '2021-2025', value: 9000, reason: 'bad date', expires: '2027-6-1' }] }));
 });
 
 test('A5 (M2): per-source validation isolates a failing source as stale, publishes healthy sources with exit 2, and exits 1 when nothing valid can be written', async () => {
