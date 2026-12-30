@@ -1338,7 +1338,7 @@ test('3A N3: Census groups requests by state and identifies counties by full 5-d
           B19013_001E: { label: 'Estimate!!Median household income in the past 12 months' },
           B19301_001E: { label: 'Estimate!!Per capita income in the past 12 months' },
           B25077_001E: { label: 'Estimate!!Median value (dollars)' },
-          B17001_001E: { label: 'Estimate!!Total:', concept: 'Poverty Status' },
+          B17001_001E: { label: 'Estimate!!Total:', concept: 'Poverty Status in the Past 12 Months by Sex by Age' },
           B17001_002E: { label: 'Estimate!!Total:!!Income in the past 12 months below poverty level:' },
         },
       }), { status: 200 });
@@ -1509,4 +1509,53 @@ test('S1: refresh.yml fetch step accepts only exit codes 0 and 2 (rejects 1, 134
     rmSync(dir, { recursive: true, force: true });
   }
   assert.match(commitBlock, /if:\s*steps\.fetch\.outcome\s*==\s*'success'/, 'Commit step must require steps.fetch.outcome == success');
+});
+
+test('S2: resolveCensusVars enforces exact anchored label and concept checks for all 9 Census variables', () => {
+  const validBase = {
+    B01003_001E: { label: 'Estimate!!Total', concept: 'Total Population' },
+    B01002_001E: { label: 'Estimate!!Median age --!!Total:' },
+    B19013_001E: { label: 'Estimate!!Median household income in the past 12 months (in 2024 inflation-adjusted dollars)' },
+    B19301_001E: { label: 'Estimate!!Per capita income in the past 12 months (in 2024 inflation-adjusted dollars)' },
+    B25077_001E: { label: 'Estimate!!Median value (dollars)' },
+    B17001_001E: { label: 'Estimate!!Total:', concept: 'Poverty Status in the Past 12 Months by Sex by Age' },
+    B17001_002E: { label: 'Estimate!!Total:!!Income in the past 12 months below poverty level:' },
+  };
+  const p = 'Estimate!!Percent!!AGE BY EDUCATIONAL ATTAINMENT!!Population 25 years and over!!';
+  const validSubj = {
+    S1501_C02_014E: { label: `${p}High school graduate or higher` },
+    S1501_C02_015E: { label: `${p}Bachelor's degree or higher` },
+  };
+  assert.ok(resolveCensusVars(validBase, validSubj));
+
+  // Every single variable's label or concept mutation must be rejected
+  const baseMutations = [
+    ['B01003_001E label suffix', { B01003_001E: { label: 'Estimate!!Total!!Male', concept: 'Total Population' } }],
+    ['B01003_001E concept drift', { B01003_001E: { label: 'Estimate!!Total', concept: 'Total Population in Households' } }],
+    ['B01002_001E label prefix', { B01002_001E: { label: 'Margin of Error!!Median age --!!Total:' } }],
+    ['B01002_001E label suffix', { B01002_001E: { label: 'Estimate!!Median age --!!Total:!!Male' } }],
+    ['B19013_001E label prefix', { B19013_001E: { label: 'Aggregate change in Median household income' } }],
+    ['B19301_001E label prefix', { B19301_001E: { label: 'Aggregate change in Per capita income' } }],
+    ['B25077_001E label suffix', { B25077_001E: { label: 'Estimate!!Median value (dollars)!!Lower quartile' } }],
+    ['B17001_001E concept drift', { B17001_001E: { label: 'Estimate!!Total:', concept: 'Poverty Status of Families' } }],
+    ['B17001_002E label suffix', { B17001_002E: { label: 'Estimate!!Total:!!Income in the past 12 months below poverty level:!!Male:' } }],
+  ];
+  for (const [label, patch] of baseMutations) {
+    assert.throws(
+      () => resolveCensusVars({ ...validBase, ...patch }, validSubj),
+      /Census:/,
+      `Expected resolveCensusVars to reject mutated ${label}`,
+    );
+  }
+
+  assert.throws(
+    () => resolveCensusVars(validBase, { ...validSubj, S1501_C02_014E: { label: `${p}High school graduate or higher!!Male` } }),
+    /Census:/,
+    'Expected resolveCensusVars to reject mutated pct_hs_or_higher',
+  );
+  assert.throws(
+    () => resolveCensusVars(validBase, { ...validSubj, S1501_C02_015E: { label: `${p}Bachelor's degree or higher!!Male` } }),
+    /Census:/,
+    'Expected resolveCensusVars to reject mutated pct_bachelors_or_higher',
+  );
 });

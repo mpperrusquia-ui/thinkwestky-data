@@ -8,13 +8,13 @@ export const CENSUS_URL = 'https://www.census.gov/programs-surveys/acs';
 // Census variables are resolved by label, not trusted by code: Census
 // renumbers subject-table columns between vintages.
 export const CENSUS_VARS = {
-  population: { table: 'base', code: 'B01003_001E', labelMatch: /^Estimate!!Total$/i, conceptMatch: /Total Population/i, unit: 'persons' },
-  median_age: { table: 'base', code: 'B01002_001E', labelMatch: /Median age.*Total/i, unit: 'years' },
-  median_household_income: { table: 'base', code: 'B19013_001E', labelMatch: /Median household income/i, unit: 'dollars' },
-  per_capita_income: { table: 'base', code: 'B19301_001E', labelMatch: /Per capita income/i, unit: 'dollars' },
-  median_home_value: { table: 'base', code: 'B25077_001E', labelMatch: /Median value \(dollars\)/i, unit: 'dollars' },
-  poverty_universe: { table: 'base', code: 'B17001_001E', labelMatch: /^Estimate!!Total:?$/i, conceptMatch: /Poverty Status/i, internal: true },
-  poverty_below: { table: 'base', code: 'B17001_002E', labelMatch: /below poverty level/i, internal: true },
+  population: { table: 'base', code: 'B01003_001E', labelMatch: /^Estimate!!Total$/, conceptMatch: /^Total Population$/i, unit: 'persons' },
+  median_age: { table: 'base', code: 'B01002_001E', labelMatch: /^Estimate!!Median age --!!Total:?$/, unit: 'years' },
+  median_household_income: { table: 'base', code: 'B19013_001E', labelMatch: /^Estimate!!Median household income in the past 12 months/, unit: 'dollars' },
+  per_capita_income: { table: 'base', code: 'B19301_001E', labelMatch: /^Estimate!!Per capita income in the past 12 months/, unit: 'dollars' },
+  median_home_value: { table: 'base', code: 'B25077_001E', labelMatch: /^Estimate!!Median value \(dollars\)$/, unit: 'dollars' },
+  poverty_universe: { table: 'base', code: 'B17001_001E', labelMatch: /^Estimate!!Total:?$/, conceptMatch: /^Poverty Status in the Past 12 Months by Sex by Age/i, internal: true },
+  poverty_below: { table: 'base', code: 'B17001_002E', labelMatch: /^Estimate!!Total:?!!Income in the past 12 months below poverty level:?$/, internal: true },
   pct_hs_or_higher: {
     table: 'subject',
     group: 'S1501',
