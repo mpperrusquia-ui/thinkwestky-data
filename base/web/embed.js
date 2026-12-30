@@ -10,14 +10,14 @@
   const DEFAULT_TITLE = '__EMBED_HEADING__';
   const MIN_HEIGHT = 40;
   const MAX_HEIGHT = 20000;
-  const SECTION_TITLES = {
+  const SECTION_TITLES = Object.assign(Object.create(null), {
     workforce: 'Workforce',
     history: 'Unemployment history',
     demographics: 'Demographics',
     schools: 'Schools',
     region: 'Labor market area',
     contact: 'Contact',
-  };
+  });
 
   function findScriptEl() {
     if (document.currentScript && document.currentScript.src) {
@@ -111,7 +111,8 @@
     const url = new URL(embedBase.href);
     if (rawSection) url.searchParams.set('section', rawSection);
 
-    const sectionLabel = rawSection ? (SECTION_TITLES[rawSection.toLowerCase()] || rawSection) : '';
+    const key = rawSection.toLowerCase();
+    const sectionLabel = rawSection && Object.prototype.hasOwnProperty.call(SECTION_TITLES, key) ? SECTION_TITLES[key] : '';
     const iframe = document.createElement('iframe');
     iframe.src = url.href;
     iframe.title = sectionLabel ? `${DEFAULT_TITLE} — ${sectionLabel}` : DEFAULT_TITLE;

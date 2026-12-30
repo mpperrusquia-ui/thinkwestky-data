@@ -629,11 +629,16 @@
     }
   });
 
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register(`${BASE}sw.js`).catch(() => {});
-    navigator.serviceWorker.addEventListener('message', (e) => {
-      if (e.data?.type === 'data-updated') load();
-    });
+  try {
+    if ('serviceWorker' in navigator && navigator.serviceWorker) {
+      navigator.serviceWorker.register(`${BASE}sw.js`).catch(() => {});
+      navigator.serviceWorker.addEventListener('message', (e) => {
+        if (e.data?.type === 'data-updated') load();
+      });
+    }
+  } catch {
+    // Restricted sandboxed iframes (without allow-same-origin) throw SecurityError
+    // when accessing navigator.serviceWorker; continue loading figures without SW.
   }
 
   if (IS_EMBED && typeof ResizeObserver === 'function') {

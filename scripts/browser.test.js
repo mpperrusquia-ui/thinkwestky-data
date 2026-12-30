@@ -1951,3 +1951,55 @@ test('E4: an embed removed from the DOM while another resizes still resizes prop
     });
   });
 });
+
+test('E5: unknown section names (including constructor/toString) never leak prototype text into iframe title, and restricted sandbox iframe never stays stuck on Loading figures', async () => {
+  let sendCors = true;
+  const sandboxHandler = makeStaticHandler({
+    headersFor: () => (sendCors ? { 'Access-Control-Allow-Origin': '*' } : {}),
+    getData: () => ({ body: FIXTURE_DATA, headers: sendCors ? { 'Access-Control-Allow-Origin': '*' } : {} }),
+  });
+  await withTestBrowser(sandboxHandler, async ({ baseUrl: edpUrl, cdp, sessionId, evalPage, navigate, exceptions }) => {
+    await withPartnerSite((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      if (req.url === '/sandbox') {
+        res.end(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>
+          <iframe id="sb" sandbox="allow-scripts" src="${edpUrl}/embed/v1/?section=workforce" title="County Data — Workforce" width="100%" height="950"></iframe>
+        </body></html>`);
+      } else {
+        res.end(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>
+          <div id="c1" data-county-data="thinkwestky" data-section="constructor"></div>
+          <div id="c2" data-county-data="thinkwestky" data-section="toString"></div>
+          <div id="c3" data-county-data="thinkwestky" data-section="bogus"></div>
+          <script src="${edpUrl}/embed/v1/embed.js" async></script>
+        </body></html>`);
+      }
+    }, async (partnerUrl) => {
+      // 1. Prototype property names and unknown section names must not corrupt iframe title
+      await navigate(`${partnerUrl}/`, 900);
+      await waitForIframeHeights(evalPage, 3);
+      const titles = await evalPage(`({
+        c1: document.querySelector('#c1 iframe')?.title || '',
+        c2: document.querySelector('#c2 iframe')?.title || '',
+        c3: document.querySelector('#c3 iframe')?.title || '',
+      })`);
+      assert.equal(titles.c1, 'Fulton & Hickman County Data', `Unexpected title for constructor: ${titles.c1}`);
+      assert.equal(titles.c2, 'Fulton & Hickman County Data', `Unexpected title for toString: ${titles.c2}`);
+      assert.equal(titles.c3, 'Fulton & Hickman County Data', `Unexpected title for bogus: ${titles.c3}`);
+
+      // 2. Restricted sandbox="allow-scripts" WITH CORS (like GitHub Pages) renders figures cleanly
+      sendCors = true;
+      await navigate(`${partnerUrl}/sandbox`, 1100);
+      const sbCorsText = await evalInCrossSiteFrame(cdp, sessionId, (u) => u.includes('section=workforce'), `document.body.innerText`);
+      assert.doesNotMatch(sbCorsText, /Loading figures/i, `Restricted sandbox stayed stuck on Loading figures: ${sbCorsText}`);
+      assert.match(sbCorsText, /2,554/, `Expected figures to load when server sends CORS header, got: ${sbCorsText}`);
+
+      // 3. Restricted sandbox="allow-scripts" WITHOUT CORS shows plain fallback, never stuck on Loading figures
+      sendCors = false;
+      await navigate(`${partnerUrl}/sandbox`, 1100);
+      const sbNoCorsText = await evalInCrossSiteFrame(cdp, sessionId, (u) => u.includes('section=workforce'), `document.body.innerText`);
+      assert.doesNotMatch(sbNoCorsText, /Loading figures/i, `Restricted sandbox without CORS stayed stuck on Loading figures: ${sbNoCorsText}`);
+      assert.match(sbNoCorsText, /not available yet/i, `Expected plain fallback when CORS blocked, got: ${sbNoCorsText}`);
+      assert.deepEqual(exceptions, []);
+    });
+  });
+});

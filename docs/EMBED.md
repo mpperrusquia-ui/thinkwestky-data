@@ -92,30 +92,48 @@ third-party scripts, paste this plain `<iframe>` instead:
   src="https://SITE/embed/v1/"
   title="County Data"
   width="100%"
-  height="900"
+  height="1200"
   loading="lazy"
   style="border: 0; max-width: 100%;">
 </iframe>
 ```
 
-To show only one section, add `?section=NAME` to the `src` address and adjust
-`height` to fit your page (for example, `height="520"` for `workforce`):
+To show only one section, add `?section=NAME` to the `src` address and pick a
+`height` from the table below (for example, `height="920"` for `workforce` on a
+wide page, or `height="1400"` to avoid scrolling on narrow phones):
 
 ```html
 <iframe
   src="https://SITE/embed/v1/?section=workforce"
   title="County Data — Workforce"
   width="100%"
-  height="520"
+  height="920"
   loading="lazy"
   style="border: 0; max-width: 100%;">
 </iframe>
 ```
 
+### Suggested plain iframe heights (two-county build)
+
+| `src` path | Typical height on desktop (1,280 px) | Typical height on phone (360 px) | Suggested `height` |
+|---|---|---|---|
+| `embed/v1/` (all sections) | ~3,170 px | ~3,870 px | `1200` *(scrollable)* or `3200` |
+| `embed/v1/?section=workforce` | ~890 px | ~1,370 px | `920` *(or `1400` on narrow columns)* |
+| `embed/v1/?section=history` | ~1,440 px | ~1,405 px | `1460` |
+| `embed/v1/?section=demographics` | ~910 px | ~1,365 px | `940` *(or `1400` on narrow columns)* |
+| `embed/v1/?section=schools` | ~735 px | ~1,140 px | `760` *(or `1160` on narrow columns)* |
+
 Set `title` to a clear description of the data (for example,
 `"Fulton & Hickman County Data — Workforce"`). Because this fallback does not
 run the loader script, its height is fixed and visitors can scroll inside the
 frame if the content is taller than the height you choose.
+
+**Note on the `sandbox` attribute:** If your site adds a `sandbox` attribute to
+the `<iframe>`, include at least `allow-scripts` so the page can load its
+figures, and add `allow-same-origin` if you want offline support or if the tool
+is hosted on a server without CORS headers (GitHub Pages sends CORS headers, so
+figures still load under `sandbox="allow-scripts"` alone, without offline
+caching).
 
 ---
 
