@@ -266,6 +266,7 @@ test('baseline: page renders all sections cleanly at 375px and 1280px with no er
         demographicsRows: document.querySelectorAll('#t-demographics tbody tr').length,
         schoolsRows: document.querySelectorAll('#t-schools tbody tr').length,
         regionHidden: document.getElementById('region')?.hidden,
+        tocRegionDisplay: getComputedStyle(document.getElementById('toc-region')).display,
         chartPaths: document.querySelectorAll('svg.plot path').length,
         logoLoaded: document.querySelector('.brand img')?.naturalWidth > 0,
       }))()`);
@@ -278,6 +279,7 @@ test('baseline: page renders all sections cleanly at 375px and 1280px with no er
       assert.equal(snap.demographicsRows, 8);
       assert.equal(snap.schoolsRows, 3);
       assert.equal(snap.regionHidden, true);
+      assert.equal(snap.tocRegionDisplay, 'none');
       assert.equal(snap.chartPaths, 4);
       assert.equal(snap.logoLoaded, true);
     }
@@ -739,5 +741,81 @@ test('C9 (L3): school year 2011-12 displays as 2011–12 school year, never Dece
     const schoolsText = await evalPage(`document.querySelector('#schools')?.textContent || ''`);
     assert.ok(schoolsText.includes('2011–12 school year'), `Expected 2011–12 school year, got: ${schoolsText}`);
     assert.ok(!schoolsText.includes('December 2011'), `Misformatted 2011-12 as December 2011: ${schoolsText}`);
+  });
+});
+
+test('v2 -> v3 upgrade: returning visitor upgrades shell and data cleanly and works offline', async () => {
+  const realSw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  const realCss = fs.readFileSync(path.join(ROOT, 'assets/css/style.css'), 'utf8');
+  const v2Sw = realSw.replace("const VERSION = 'v3';", "const VERSION = 'v2';");
+  const v2Css = realCss.replace('background: var(--red-ink);', 'background: var(--red);');
+  const v1Data = FIXTURE_DATA;
+  const v2Data = makeV2Data();
+
+  let release = 'v2';
+  let offline = false;
+
+  const handler = makeStaticHandler({
+    isOffline: () => offline,
+    getData: () => ({ body: release === 'v2' ? v1Data : v2Data }),
+    headersFor: (rel) => (rel === 'sw.js'
+      ? { 'Cache-Control': 'no-cache' }
+      : { 'Cache-Control': 'public, max-age=600' }),
+    overrideFile: (rel) => {
+      if (release === 'v2') {
+        if (rel === 'sw.js') return { body: v2Sw };
+        if (rel === 'assets/css/style.css') return { body: v2Css };
+      }
+      return null;
+    },
+  });
+
+  await withTestBrowser(handler, async ({ baseUrl, evalPage, navigate, exceptions, consoleErrors }) => {
+    // Visit 1 on v2
+    await navigate(`${baseUrl}/`, 1000);
+    const onV2 = await evalPage(`(async () => ({
+      keys: await caches.keys(),
+      btnBg: getComputedStyle(document.querySelector('.btn-contact')).backgroundColor,
+      lf: document.querySelector('#t-workforce tbody tr:first-child td:first-of-type')?.textContent?.trim(),
+    }))()`);
+    assert.ok(onV2.keys.some((k) => k.endsWith('-shell-v2')), `Expected v2 shell cache, got ${onV2.keys}`);
+    assert.equal(onV2.btnBg, 'rgb(245, 51, 63)');
+    assert.equal(onV2.lf, '2,554');
+
+    // Deploy Stage 2B v3 + new data; natural returning visit (no manual reg.update())
+    release = 'v3';
+    await navigate(`${baseUrl}/`, 800);
+    // Chrome schedules soft SW update after ~1s post-navigation; wait for v3 cache activation
+    await evalPage(`(async () => {
+      const deadline = Date.now() + 6000;
+      while (Date.now() < deadline) {
+        const keys = await caches.keys();
+        if (keys.some((k) => k.endsWith('-shell-v3')) && !keys.some((k) => k.endsWith('-shell-v2'))) return;
+        await new Promise((r) => setTimeout(r, 150));
+      }
+    })()`);
+    // Returning visitor reloads once SW v3 has activated
+    await navigate(`${baseUrl}/`, 800);
+    const onV3 = await evalPage(`(async () => ({
+      keys: await caches.keys(),
+      btnBg: getComputedStyle(document.querySelector('.btn-contact')).backgroundColor,
+      lf: document.querySelector('#t-workforce tbody tr:first-child td:first-of-type')?.textContent?.trim(),
+    }))()`);
+    assert.ok(onV3.keys.some((k) => k.endsWith('-shell-v3')), `Expected v3 shell cache, got ${onV3.keys}`);
+    assert.ok(!onV3.keys.some((k) => k.endsWith('-shell-v2')), `Old v2 shell cache should be cleaned up: ${onV3.keys}`);
+    assert.equal(onV3.btnBg, 'rgb(200, 32, 43)', 'Updated v3 CSS (#c8202b) must be active');
+    assert.equal(onV3.lf, '2,777', 'Updated data must be rendered');
+
+    // Immediately go offline and reload
+    offline = true;
+    await navigate(`${baseUrl}/`, 800);
+    const offlineV3 = await evalPage(`({
+      btnBg: getComputedStyle(document.querySelector('.btn-contact')).backgroundColor,
+      lf: document.querySelector('#t-workforce tbody tr:first-child td:first-of-type')?.textContent?.trim(),
+    })`);
+    assert.equal(offlineV3.btnBg, 'rgb(200, 32, 43)');
+    assert.equal(offlineV3.lf, '2,777');
+    assert.deepEqual(exceptions, []);
+    assert.deepEqual(consoleErrors, []);
   });
 });

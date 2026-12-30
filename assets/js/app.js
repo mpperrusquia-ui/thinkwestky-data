@@ -52,13 +52,15 @@
   }
 
   function fmtPeriod(p, isSchool = false) {
-    if (isSchool) return schoolYear(p);
+    if (p == null) return '';
+    const s = String(p);
+    if (isSchool) return schoolYear(s);
     let m;
-    if ((m = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(p))) return `${MONTHS[+m[2] - 1]} ${m[1]}`;
-    if ((m = /^(\d{4})-(\d{4})$/.exec(p))) return `${m[1]}–${m[2]}`;
-    return p;
+    if ((m = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(s))) return `${MONTHS[+m[2] - 1]} ${m[1]}`;
+    if ((m = /^(\d{4})-(\d{4})$/.exec(s))) return `${m[1]}–${m[2]}`;
+    return s;
   }
-  const schoolYear = (p) => p.replace('-', '–');
+  const schoolYear = (p) => String(p ?? '').replace('-', '–');
 
   // A value cell, visibly marked when stale.
   function cell(m) {
@@ -89,9 +91,10 @@
     };
     const parts = [...seen.values()].map((e) => {
       const href = safeUrl(e.url);
-      const label = href ? `<a href="${esc(href)}">${esc(e.source)}</a>` : esc(e.source);
+      const src = String(e.source ?? '');
+      const label = href ? `<a href="${esc(href)}">${esc(src)}</a>` : esc(src);
       const pText = periodText(e);
-      const periodPart = e.source.includes(pText) ? '' : `, ${esc(pText)}`;
+      const periodPart = src.includes(pText) ? '' : `, ${esc(pText)}`;
       const notesPart = e.notes.size ? ` (${[...e.notes].map(esc).join(', ')})` : '';
       const stalePart = e.stale ? ' <span class="stale-tag">Not updated</span>' : '';
       return `${label}${periodPart}${notesPart}${stalePart}`;
@@ -311,7 +314,8 @@
     const first = years[0], lastYr = years[last];
     const summary = SERIES.map((s) => {
       const a = get(s.key, first)?.value, b = get(s.key, lastYr)?.value;
-      return a != null && b != null ? `${s.name} ${a.toFixed(1)}% in ${first} and ${b.toFixed(1)}% in ${lastYr}` : '';
+      return typeof a === 'number' && Number.isFinite(a) && typeof b === 'number' && Number.isFinite(b)
+        ? `${s.name} ${a.toFixed(1)}% in ${first} and ${b.toFixed(1)}% in ${lastYr}` : '';
     }).filter(Boolean).join('; ');
 
     const legend = SERIES.map((s) => `<li><svg width="22" height="10" aria-hidden="true"><line x1="1" x2="21" y1="5" y2="5" stroke="${esc(s.color)}" stroke-width="2.5"${s.dash ? ' stroke-dasharray="4 3"' : ''}/></svg>${esc(s.name)}</li>`).join('');
@@ -350,7 +354,7 @@
       const pt = svg.createSVGPoint();
       pt.x = clientX;
       const sx = pt.matrixTransform(ctm.inverse()).x;
-      let i = Math.round(((sx - padL) / (W - padL - padR)) * (years.length - 1));
+      let i = years.length <= 1 ? 0 : Math.round(((sx - padL) / (W - padL - padR)) * (years.length - 1));
       i = Math.max(0, Math.min(years.length - 1, i));
       cross.setAttribute('x1', xAt(i));
       cross.setAttribute('x2', xAt(i));

@@ -95,6 +95,7 @@ a:hover { color: var(--red-ink); }
   background: var(--surface); border: 1px solid var(--line);
   font-size: .9rem; text-decoration: none; color: var(--ink-2);
 }
+.toc a[hidden] { display: none; }
 .toc a:hover { border-color: var(--navy); color: var(--navy); }
 
 /* ------------------------------------------------------------ sections */
