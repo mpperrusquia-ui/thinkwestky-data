@@ -430,3 +430,10 @@ test('C5 (M11): chart computes right padding wide enough to keep end-labels insi
   const js = readFileSync(path.join(ROOT, 'assets/js/app.js'), 'utf8');
   assert.doesNotMatch(js, /const pad = \{ t: 16, r: 108,/, 'pad.r must not stay hardcoded at 108px');
 });
+
+test('C6 (L4): app.js removes dead SVGNS, guards getScreenCTM, and validates numeric values/dates', () => {
+  const js = readFileSync(path.join(ROOT, 'assets/js/app.js'), 'utf8');
+  assert.doesNotMatch(js, /\bSVGNS\b/, 'Unused SVGNS constant should be removed');
+  assert.match(js, /if\s*\(!ctm\)\s*return/, 'wireChart must guard null getScreenCTM()');
+  assert.match(js, /Number\.isNaN\(d\.getTime\(\)\)/, 'render must guard Invalid Date for generated');
+});

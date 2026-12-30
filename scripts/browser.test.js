@@ -661,3 +661,27 @@ test('C5 (M11): chart end-labels stay inside SVG bounds at 375px, 1280px, and pr
     await assertInside('print');
   });
 });
+
+test('C6 (L4): one non-numeric metric and invalid generated date do not blank the page', async () => {
+  const broken = JSON.parse(FIXTURE_DATA);
+  broken.generated = 'not-a-valid-date';
+  broken.metrics['fulton.population'].value = 'corrupt-text';
+  broken.metrics['fulton.unemployment_rate_annual.2025'].value = 'bad';
+
+  await withTestBrowser(makeStaticHandler({ getData: () => ({ body: JSON.stringify(broken) }) }), async ({ baseUrl, evalPage, navigate, exceptions }) => {
+    await navigate(`${baseUrl}/`, 800);
+    const snap = await evalPage(`(() => ({
+      updated: document.querySelector('#updated')?.textContent?.trim(),
+      fultonLF: document.querySelector('#t-workforce tbody tr:first-child td:first-of-type')?.textContent?.trim(),
+      fultonPopCell: document.querySelector('#t-demographics tbody tr:first-child td:first-of-type')?.textContent?.trim(),
+      hickmanPopCell: document.querySelector('#t-demographics tbody tr:first-child td:nth-of-type(2)')?.textContent?.trim(),
+      schoolsRows: document.querySelectorAll('#t-schools tbody tr').length,
+    }))()`);
+    assert.ok(!snap.updated.includes('Invalid Date'), `Rendered Invalid Date: ${snap.updated}`);
+    assert.equal(snap.fultonLF, '2,554', 'Other sections must still render');
+    assert.equal(snap.fultonPopCell, 'Not available', 'Bad metric value should show Not available');
+    assert.equal(snap.hickmanPopCell, '4,439', 'Adjacent valid metrics must still render');
+    assert.equal(snap.schoolsRows, 3);
+    assert.deepEqual(exceptions, []);
+  });
+});

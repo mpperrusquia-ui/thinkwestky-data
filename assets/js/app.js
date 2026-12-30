@@ -39,7 +39,7 @@
   }
 
   function fmt(m) {
-    if (!m) return '—';
+    if (!m || typeof m.value !== 'number' || !Number.isFinite(m.value)) return '—';
     const v = m.value;
     switch (m.unit) {
       case 'percent': return `${v.toFixed(1)}%`;
@@ -61,7 +61,7 @@
 
   // A value cell, visibly marked when stale.
   function cell(m) {
-    if (!m) return '<span class="na">Not available</span>';
+    if (!m || typeof m.value !== 'number' || !Number.isFinite(m.value)) return '<span class="na">Not available</span>';
     const tag = m.stale ? ' <span class="stale-tag" title="Could not be refreshed from the source at the last update; showing the last good value.">Not updated</span>' : '';
     return `<span class="${m.stale ? 'stale' : ''}">${esc(fmt(m))}</span>${tag}`;
   }
@@ -124,6 +124,7 @@
   }
 
   function downloadCsv(id) {
+    if (!csvStore[id]) return;
     const { rows, name } = csvStore[id];
     const header = ['Geography', 'Measure', 'Value', 'Unit', 'Period', 'Source', 'Source URL', 'Stale'];
     const lines = [header, ...rows.filter((r) => r.m).map(({ geo, measure, m }) =>
@@ -157,13 +158,14 @@
       const lf = M(`${c.key}.labor_force`);
       const rate = M(`${c.key}.unemployment_rate`);
       if (!lf && !rate) return '';
+      const pMetric = lf || rate;
       return `<div class="card">
         <h3>${esc(c.name)}</h3>
         <dl>
           <div><dt>Labor force</dt><dd>${cell(lf)}</dd></div>
           <div><dt>Unemployment rate</dt><dd>${cell(rate)}</dd></div>
         </dl>
-        ${lf ? `<p class="card-period">${esc(fmtPeriod(lf.period))}${lf.note === 'preliminary' ? ', preliminary' : ''}</p>` : ''}
+        ${pMetric?.period ? `<p class="card-period">${esc(fmtPeriod(pMetric.period))}${pMetric.note === 'preliminary' ? ', preliminary' : ''}</p>` : ''}
       </div>`;
     }).join('');
     if (!cards) return empty;
@@ -256,8 +258,6 @@
 
   // ------------------------------------------------------------ chart
 
-  const SVGNS = 'http://www.w3.org/2000/svg';
-
   function chart(years, get) {
     // Draw at the real on-screen width so 12px text stays 12px on phones.
     const avail = document.querySelector('[data-render="history"]')?.clientWidth || 640;
@@ -337,9 +337,11 @@
     const xAt = (i) => padL + (years.length === 1 ? 0 : (i * (W - padL - padR)) / (years.length - 1));
 
     const show = (clientX) => {
+      const ctm = svg.getScreenCTM();
+      if (!ctm) return;
       const pt = svg.createSVGPoint();
       pt.x = clientX;
-      const sx = pt.matrixTransform(svg.getScreenCTM().inverse()).x;
+      const sx = pt.matrixTransform(ctm.inverse()).x;
       let i = Math.round(((sx - padL) / (W - padL - padR)) * (years.length - 1));
       i = Math.max(0, Math.min(years.length - 1, i));
       cross.setAttribute('x1', xAt(i));
@@ -397,9 +399,11 @@
     wireChart(document.querySelector('[data-render="history"]'), (s, y) => M(`${s}.unemployment_rate_annual.${y}`));
 
     const updated = document.getElementById('updated');
-    if (data.generated) {
-      const d = new Date(data.generated);
+    const d = data.generated ? new Date(data.generated) : null;
+    if (d && !Number.isNaN(d.getTime())) {
       updated.textContent = `Data last refreshed ${d.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' })}.`;
+    } else {
+      updated.textContent = '';
     }
     const notice = document.getElementById('stale-notice');
     if (notice) {
@@ -456,15 +460,24 @@
     document.querySelector('.site-footer').dataset.printed = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
   });
 
-  // Redraw the chart when the available width changes (rotation, resize).
-  let lastWidth = 0;
+  // Redraw only the chart when the available width actually changes (rotation, resize).
+  let lastWidth = null;
+  function syncChartWidth() {
+    lastWidth = document.querySelector('[data-render="history"]')?.clientWidth || 0;
+  }
   window.addEventListener('resize', () => {
-    const w = document.querySelector('[data-render="history"]')?.clientWidth || 0;
+    const el = document.querySelector('[data-render="history"]');
+    const w = el?.clientWidth || 0;
+    if (lastWidth === null) { lastWidth = w; return; }
     if (Math.abs(w - lastWidth) < 24) return;
     lastWidth = w;
     clearTimeout(window.__chartTimer);
-    window.__chartTimer = setTimeout(render, 150);
+    window.__chartTimer = setTimeout(() => {
+      if (!el) return;
+      el.innerHTML = renderHistory() || '';
+      wireChart(el, (s, y) => M(`${s}.unemployment_rate_annual.${y}`));
+    }, 150);
   });
 
-  load();
+  load().then(syncChartWidth);
 })();
