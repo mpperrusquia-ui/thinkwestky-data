@@ -685,3 +685,42 @@ test('C6 (L4): one non-numeric metric and invalid generated date do not blank th
     assert.deepEqual(exceptions, []);
   });
 });
+
+test('C7 (L6): differing county months labeled, 44px touch targets, tap-outside closes tooltip, and stale figures explained inline', async () => {
+  const custom = JSON.parse(FIXTURE_DATA);
+  custom.metrics['hickman.labor_force'].period = '2026-09';
+  custom.metrics['hickman.employed'].period = '2026-09';
+  custom.metrics['hickman.unemployed'].period = '2026-09';
+  custom.metrics['hickman.unemployment_rate'].period = '2026-09';
+  custom.metrics['schools.fulton_county.enrollment'].stale = true;
+
+  await withTestBrowser(makeStaticHandler({ getData: () => ({ body: JSON.stringify(custom) }) }), async ({ baseUrl, evalPage, navigate, setViewport }) => {
+    await setViewport(375, 812, true);
+    await navigate(`${baseUrl}/`, 800);
+    const check = await evalPage(`(() => {
+      const wfHeads = [...document.querySelectorAll('#t-workforce thead th')].map((th) => th.textContent.trim());
+      const tocHeights = [...document.querySelectorAll('.toc a')].filter((a) => !a.hidden).map((a) => Math.round(a.getBoundingClientRect().height));
+      const csvHeights = [...document.querySelectorAll('.btn-csv')].map((b) => Math.round(b.getBoundingClientRect().height));
+      const ctaHeights = [...document.querySelectorAll('.cta-links a')].map((a) => Math.round(a.getBoundingClientRect().height));
+
+      // Open tooltip via pointerdown on chart, then tap outside (h1) to close it
+      const hit = document.querySelector('svg.plot .hit');
+      const r = hit.getBoundingClientRect();
+      hit.dispatchEvent(new PointerEvent('pointerdown', { clientX: r.left + r.width / 2, clientY: r.top + 10, bubbles: true }));
+      const openState = !document.querySelector('.tooltip').hidden;
+      document.querySelector('h1').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      const closedState = document.querySelector('.tooltip').hidden;
+
+      const schoolsAsof = document.querySelector('#schools .asof')?.textContent || '';
+      return { wfHeads, tocHeights, csvHeights, ctaHeights, openState, closedState, schoolsAsof };
+    })()`);
+    assert.ok(check.wfHeads.some((h) => h.includes('October 2026')) && check.wfHeads.some((h) => h.includes('September 2026')),
+      `Expected per-county months in workforce headers: ${JSON.stringify(check.wfHeads)}`);
+    assert.ok(check.tocHeights.every((h) => h >= 44), `TOC links under 44px: ${JSON.stringify(check.tocHeights)}`);
+    assert.ok(check.csvHeights.every((h) => h >= 44), `CSV buttons under 44px: ${JSON.stringify(check.csvHeights)}`);
+    assert.ok(check.ctaHeights.every((h) => h >= 44), `CTA links under 44px: ${JSON.stringify(check.ctaHeights)}`);
+    assert.equal(check.openState, true, 'Tooltip should open on tap');
+    assert.equal(check.closedState, true, 'Tooltip should close when tapping outside');
+    assert.match(check.schoolsAsof, /could not be refreshed/i, 'Stale explanation must appear inline without hover');
+  });
+});

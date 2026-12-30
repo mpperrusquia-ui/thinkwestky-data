@@ -248,13 +248,15 @@ export function buildLmaMetrics(raw, lma) {
   if (!period) throw new Error('BLS: no month with data for every labor market area county');
   const laborForce = lf.reduce((a, s) => a + s[period].value, 0);
   const unemployed = un.reduce((a, s) => a + s[period].value, 0);
+  const preliminary = [...lf, ...un].some((s) => s[period].footnotes.some((f) => /preliminary/i.test(f)));
   const note = `Sum of ${counties.map((c) => `${c.name}, ${c.state}`).join('; ')}`;
-  const extra = { note };
+  const extra = { note, ...(preliminary && { preliminary: true }) };
   return {
     'lma.labor_force': metric(laborForce, 'persons', period, BLS_SOURCE, BLS_URL, 'bls_lma', extra),
     'lma.unemployed': metric(unemployed, 'persons', period, BLS_SOURCE, BLS_URL, 'bls_lma', extra),
     'lma.unemployment_rate': metric(round((unemployed / laborForce) * 100, 1), 'percent', period, BLS_SOURCE, BLS_URL, 'bls_lma', {
       note: `${note}. Rate derived from summed totals.`,
+      ...(preliminary && { preliminary: true }),
     }),
   };
 }

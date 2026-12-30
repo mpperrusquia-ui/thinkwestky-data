@@ -74,10 +74,11 @@
       const e = seen.get(m.source);
       e.periods.add(m.period);
       if (m.unit === 'students' || m.unit === 'fte' || m.unit === 'ratio') e.school = true;
-      if (m.note === 'preliminary') e.notes.add('preliminary');
+      if (m.note === 'preliminary' || m.preliminary === true) e.notes.add('preliminary');
       if (m.stale) e.stale = true;
     }
     if (!seen.size) return '';
+    const hasStale = [...seen.values()].some((e) => e.stale);
     const periodText = (e) => {
       const ps = [...e.periods].sort();
       if (e.school) return `${ps.map(schoolYear).join(' and ')} school year${ps.length > 1 ? 's' : ''}`;
@@ -94,7 +95,8 @@
       const stalePart = e.stale ? ' <span class="stale-tag">Not updated</span>' : '';
       return `${label}${periodPart}${notesPart}${stalePart}`;
     });
-    return `<p class="asof"><span class="asof-label">Source:</span> ${parts.join('; ')}.${extra ? ` ${esc(extra)}` : ''}</p>`;
+    const staleNote = hasStale ? ' Values marked Not updated could not be refreshed from the source and show the last good figure.' : '';
+    return `<p class="asof"><span class="asof-label">Source:</span> ${parts.join('; ')}.${extra ? ` ${esc(extra)}` : ''}${staleNote}</p>`;
   }
 
   // ------------------------------------------------------------ tables + CSV
@@ -140,11 +142,11 @@
   }
 
   // Build rows × counties table data from a list of [measureKey, label].
-  function countyTable(id, caption, measures, csvName) {
+  function countyTable(id, caption, measures, csvName, countyHeaders = null) {
     const rows = measures.map(([k, label]) => ({ label, cells: COUNTIES.map((c) => M(`${c.key}.${k}`)) }));
     const csv = measures.flatMap(([k, label]) => COUNTIES.map((c) => ({ geo: `${c.name}, KY`, measure: label, m: M(`${c.key}.${k}`) })));
     return {
-      html: table({ id, caption, head: ['', ...COUNTIES.map((c) => c.name)], rows, csv, csvName }),
+      html: table({ id, caption, head: ['', ...(countyHeaders || COUNTIES.map((c) => c.name))], rows, csv, csvName }),
       metrics: csv.map((r) => r.m),
     };
   }
@@ -169,12 +171,17 @@
       </div>`;
     }).join('');
     if (!cards) return empty;
+    const wfPeriods = COUNTIES.map((c) => (M(`${c.key}.labor_force`) || M(`${c.key}.unemployment_rate`))?.period || null);
+    const distinctWfPeriods = new Set(wfPeriods.filter(Boolean));
+    const countyHeaders = distinctWfPeriods.size > 1
+      ? COUNTIES.map((c, i) => (wfPeriods[i] ? `${c.name} (${fmtPeriod(wfPeriods[i])})` : c.name))
+      : null;
     const t = countyTable('t-workforce', 'Labor force, latest month', [
       ['labor_force', 'Labor force'],
       ['employed', 'Employed'],
       ['unemployed', 'Unemployed'],
       ['unemployment_rate', 'Unemployment rate'],
-    ], 'fulton-hickman-labor-force');
+    ], 'fulton-hickman-labor-force', countyHeaders);
     return `<div class="cards">${cards}</div>${t.html}${asOf(t.metrics, 'Not seasonally adjusted. By place of residence.')}`;
   }
 
@@ -374,6 +381,9 @@
     hit.addEventListener('pointermove', (e) => show(e.clientX));
     hit.addEventListener('pointerdown', (e) => show(e.clientX));
     hit.addEventListener('pointerleave', hide);
+    if (window.__closeChartTip) document.removeEventListener('pointerdown', window.__closeChartTip);
+    window.__closeChartTip = (e) => { if (!fig.contains(e.target)) hide(); };
+    document.addEventListener('pointerdown', window.__closeChartTip);
   }
 
   // ------------------------------------------------------------ render

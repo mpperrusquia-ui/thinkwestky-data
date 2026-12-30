@@ -913,3 +913,18 @@ test('B6 (L5): workflows use least-privilege job permissions, env for outputs, 4
   assert.match(pages, /cp\s+data\/data\.json\s+_site\/data\/data\.json/);
   assert.doesNotMatch(pages, /cp\s+-R[^\n]*\bdata\b\s+_site\//);
 });
+
+test('C7 (L6): buildLmaMetrics preserves preliminary flag when underlying county data is preliminary', () => {
+  const prelimObs = (year, period, value) => ({ year, period, value: String(value), footnotes: [{ text: 'Data are preliminary.' }] });
+  const raw = {
+    [lausSeriesId('21075', '06')]: [prelimObs('2026', 'M10', 1000)],
+    [lausSeriesId('21075', '04')]: [prelimObs('2026', 'M10', 100)],
+    [lausSeriesId('47131', '06')]: [obs('2026', 'M10', 9000)],
+    [lausSeriesId('47131', '04')]: [obs('2026', 'M10', 180)],
+  };
+  const lma = { counties: [{ name: 'Fulton County', state: 'KY', fips: '21075' }, { name: 'Obion County', state: 'TN', fips: '47131' }] };
+  const m = buildLmaMetrics(raw, lma);
+  assert.equal(m['lma.labor_force'].preliminary, true);
+  assert.equal(m['lma.unemployed'].preliminary, true);
+  assert.equal(m['lma.unemployment_rate'].preliminary, true);
+});
