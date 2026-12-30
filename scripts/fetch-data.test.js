@@ -399,3 +399,53 @@ test('A1 (M7): rate tolerance scales with published count rounding and still rej
   assert.ok(sanityCheck(base('fulton', 601, 571, 30, 5.5)).some((p) => p.includes('does not match')));
   assert.ok(sanityCheck(base('fulton', 2554, 2427, 127, 5.2)).some((p) => p.includes('does not match')));
 });
+
+test('A2 (O1): rejects older periods across BLS, Census, schools, and annual windows while allowing same/newer', () => {
+  const prev = JSON.parse(readFileSync(new URL('./fixtures/data-2026-12-05.json', import.meta.url), 'utf8')).metrics;
+
+  // 1. BLS monthly rollback: 2025-11 replacing 2026-10
+  const olderBls = structuredClone(prev);
+  for (const k of ['fulton.labor_force', 'fulton.employed', 'fulton.unemployed', 'fulton.unemployment_rate']) {
+    olderBls[k].period = '2025-11';
+  }
+  assert.ok(sanityCheck(olderBls, prev).some((p) => p.includes('fulton.labor_force') && p.includes('older than prior period')));
+
+  // 2. Census rollback: 2019-2023 replacing 2020-2024
+  const olderCensus = structuredClone(prev);
+  olderCensus['fulton.population'].period = '2019-2023';
+  assert.ok(sanityCheck(olderCensus, prev).some((p) => p.includes('fulton.population') && p.includes('older than prior period')));
+
+  // 3. School year rollback: 2023-24 replacing 2024-25
+  const olderSchool = structuredClone(prev);
+  olderSchool['schools.fulton_county.enrollment'].period = '2023-24';
+  assert.ok(sanityCheck(olderSchool, prev).some((p) => p.includes('schools.fulton_county.enrollment') && p.includes('older than prior period')));
+
+  // 4. School year 2011-12 vs 2012-13 (must compare as school years, not months!)
+  const prevSch = {
+    'schools.fulton_county.enrollment': { ...prev['schools.fulton_county.enrollment'], period: '2012-13' },
+  };
+  const nextSchOlder = {
+    'schools.fulton_county.enrollment': { ...prev['schools.fulton_county.enrollment'], period: '2011-12' },
+  };
+  assert.ok(sanityCheck(nextSchOlder, prevSch).some((p) => p.includes('older than prior period')));
+
+  // 5. BLS annual window rollback: max year drops from 2025 to 2024
+  const olderAnnual = {};
+  for (const [k, m] of Object.entries(prev)) {
+    if (k.includes('.unemployment_rate_annual.2025')) {
+      olderAnnual[k.replace('.2025', '.2019')] = { ...m, period: '2019' };
+    } else {
+      olderAnnual[k] = { ...m };
+    }
+  }
+  assert.ok(sanityCheck(olderAnnual, prev).some((p) => p.includes('annual') && p.includes('older than prior')));
+
+  // 6. Same period (revision) and newer period pass cleanly
+  const sameAndNewer = structuredClone(prev);
+  for (const k of ['fulton.labor_force', 'fulton.employed', 'fulton.unemployed', 'fulton.unemployment_rate']) {
+    sameAndNewer[k].period = '2026-11';
+  }
+  sameAndNewer['fulton.population'].period = '2021-2025';
+  sameAndNewer['schools.fulton_county.enrollment'].period = '2025-26';
+  assert.deepEqual(sanityCheck(sameAndNewer, prev), []);
+});

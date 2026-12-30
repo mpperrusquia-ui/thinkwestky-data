@@ -369,6 +369,43 @@ async function fetchSchools() {
 
 // ---------------------------------------------------------------- validation
 
+// Parse a period into { type, sortKey } so periods are compared by type, never
+// as plain strings. School years (e.g. 2011-12) are identified by dataset/unit
+// first so they are never confused with YYYY-MM calendar months.
+export function parsePeriod(period, { dataset, unit } = {}) {
+  const s = String(period ?? '').trim();
+  let m;
+  const isSchool = dataset === 'schools' || unit === 'students' || unit === 'fte' || unit === 'ratio';
+  if (isSchool) {
+    m = /^(\d{4})-(\d{2})$/.exec(s);
+    if (!m) return null;
+    const start = Number(m[1]);
+    if (Number(m[2]) !== (start + 1) % 100) return null;
+    return { type: 'school_year', sortKey: [start, start + 1] };
+  }
+  if ((m = /^(\d{4})-(\d{4})$/.exec(s))) {
+    const start = Number(m[1]);
+    const end = Number(m[2]);
+    if (end < start) return null;
+    return { type: 'year_range', sortKey: [end, start] };
+  }
+  if ((m = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(s))) {
+    return { type: 'month', sortKey: [Number(m[1]), Number(m[2])] };
+  }
+  if ((m = /^(\d{4})$/.exec(s))) {
+    return { type: 'year', sortKey: [Number(m[1]), 0] };
+  }
+  return null;
+}
+
+export function comparePeriods(a, b, meta = {}) {
+  const pa = parsePeriod(a, meta);
+  const pb = parsePeriod(b, meta);
+  if (!pa || !pb || pa.type !== pb.type) return null;
+  if (pa.sortKey[0] !== pb.sortKey[0]) return pa.sortKey[0] - pb.sortKey[0];
+  return pa.sortKey[1] - pb.sortKey[1];
+}
+
 // Returns a list of problems. Any problem fails the run before writing.
 export function sanityCheck(metrics, previous = {}) {
   const problems = [];
@@ -380,6 +417,36 @@ export function sanityCheck(metrics, previous = {}) {
     if (/^(population|median|per_capita)/.test(k.split('.')[1] || '') && !(m.value > 0)) problems.push(`${k}: must be positive (${m.value})`);
     if (m.unit === 'percent' && !(m.value >= 0 && m.value <= 100)) problems.push(`${k}: percent ${m.value} outside 0–100`);
     if (/student_teacher_ratio/.test(k) && !(m.value >= 3 && m.value <= 40)) problems.push(`${k}: ratio ${m.value} outside 3–40`);
+    const prevMetric = previous[k];
+    if (prevMetric?.period && m.period) {
+      const cmp = comparePeriods(m.period, prevMetric.period, {
+        dataset: m.dataset || prevMetric.dataset,
+        unit: m.unit || prevMetric.unit,
+      });
+      if (cmp === null) {
+        problems.push(`${k}: incompatible period format (${m.period} vs prior ${prevMetric.period})`);
+      } else if (cmp < 0) {
+        problems.push(`${k}: period ${m.period} is older than prior period ${prevMetric.period}`);
+      }
+    }
+  }
+  // Never roll back the newest annual unemployment average year for any geography.
+  const maxAnnual = (obj) => {
+    const out = {};
+    for (const [k, m] of Object.entries(obj)) {
+      const hit = /^([^.]+)\.unemployment_rate_annual\.(\d{4})$/.exec(k);
+      if (!hit) continue;
+      const yr = Number(hit[2]);
+      if (m && yr > (out[hit[1]] ?? -Infinity)) out[hit[1]] = yr;
+    }
+    return out;
+  };
+  const nextAnnual = maxAnnual(metrics);
+  const prevAnnual = maxAnnual(previous);
+  for (const [geo, yr] of Object.entries(nextAnnual)) {
+    if (prevAnnual[geo] != null && yr < prevAnnual[geo]) {
+      problems.push(`${geo}: newest annual unemployment average ${yr} is older than prior ${prevAnnual[geo]}`);
+    }
   }
   for (const geo of [...Object.keys(COUNTIES), 'lma']) {
     const lf = v(`${geo}.labor_force`);
