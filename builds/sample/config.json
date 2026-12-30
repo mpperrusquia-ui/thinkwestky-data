@@ -1,0 +1,38 @@
+{
+  "id": "sample",
+  "sample_notice": "Fictional counties and synthetic figures for testing only. Not real federal data.",
+  "counties": [
+    { "key": "river", "name": "River County", "short_name": "River Co.", "state": "XX", "fips": "99001" },
+    { "key": "meadow", "name": "Meadow County", "short_name": "Meadow Co.", "state": "XX", "fips": "99003" }
+  ],
+  "comparisons": [
+    { "key": "state", "name": "Sample State", "series": "SAMPLE_STATE_RATE" },
+    { "key": "us", "name": "U.S.", "csv_name": "United States", "series": "SAMPLE_US_RATE", "dash": "6 4" }
+  ],
+  "school_districts": [
+    { "key": "river_valley", "name": "River Valley Schools", "county": "River", "state": "XX", "state_fips": "99", "leaid": "9900001" },
+    { "key": "meadow_unified", "name": "Meadow Unified Schools", "county": "Meadow", "state": "XX", "state_fips": "99", "leaid": "9900002" }
+  ],
+  "sources": {
+    "bls_laus": true,
+    "census_acs": true,
+    "ccd_schools": true
+  },
+  "sections": ["workforce", "history", "demographics", "schools"],
+  "files": {
+    "data": "data/data.json"
+  },
+  "csv_prefix": "sample-counties",
+  "page": {
+    "title": "Sample County Data",
+    "app_name": "Sample County Data",
+    "short_name": "Sample Data",
+    "heading": "Sample County Data",
+    "description": "Unbranded sample county data page using synthetic figures for testing.",
+    "lede": "Synthetic workforce, demographic, and school figures for two fictional counties, used to test the unbranded base.",
+    "bls_source_note": "Synthetic sample figures for testing only."
+  },
+  "header": {
+    "enabled": false
+  }
+}
