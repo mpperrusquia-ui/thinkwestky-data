@@ -115,7 +115,13 @@
   }
 
   const csvStore = {};
-  const csvField = (v) => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
+  function csvField(v) {
+    if (typeof v === 'number' && Number.isFinite(v)) return String(v);
+    let s = String(v ?? '');
+    // Neutralize spreadsheet formulas while preserving real negative numbers.
+    if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = `'${s}`;
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  }
 
   function downloadCsv(id) {
     const { rows, name } = csvStore[id];

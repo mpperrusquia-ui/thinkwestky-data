@@ -361,3 +361,19 @@ test('C1 (M8): index.html has strict CSP without frame-ancestors and app.js vali
   assert.doesNotMatch(js, /style="background:/, 'Tooltip must set colors via DOM, not inline style attribute');
   assert.match(js, /protocol\s*===\s*'https:'/, 'app.js must allow only https: source URLs');
 });
+
+test('C2 (M9): app.js neutralizes CSV formulas, quotes carriage returns, and keeps real negative numbers', () => {
+  const js = readFileSync(path.join(ROOT, 'assets/js/app.js'), 'utf8');
+  const m = js.match(/function csvField\([\s\S]*?\n  \}/);
+  assert.ok(m, 'Expected csvField function in app.js');
+  const fn = vm.runInNewContext(`(${m[0]})`);
+  assert.equal(fn(-4.5), '-4.5', 'Real negative number must stay numeric');
+  assert.equal(fn('-12.3'), '-12.3', 'Negative numeric string must stay numeric');
+  assert.equal(fn('=SUM(A1:A2)'), "'=SUM(A1:A2)");
+  assert.equal(fn('+cmd|calc'), "'+cmd|calc");
+  assert.equal(fn('-2+3'), "'-2+3");
+  assert.equal(fn('@SUM(1,2)'), '"\'@SUM(1,2)"');
+  assert.equal(fn('\t=1+1'), "'\t=1+1");
+  assert.equal(fn('line1\rline2'), '"line1\rline2"');
+  assert.equal(fn('Fulton County, KY'), '"Fulton County, KY"');
+});

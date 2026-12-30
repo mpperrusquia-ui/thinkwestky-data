@@ -562,3 +562,26 @@ test('C1 (M8): blocks non-https links, sets tooltip colors via DOM under CSP, an
     }
   });
 });
+
+test('C2 (M9): CSV export neutralizes formula cells, quotes carriage returns, and keeps real negative numbers', async () => {
+  const data = JSON.parse(FIXTURE_DATA);
+  data.metrics['fulton.population'].source = '=HYPERLINK("https://evil.example","Click")\rnext';
+  data.metrics['fulton.median_age'].value = -3.5;
+
+  await withTestBrowser(makeStaticHandler({ getData: () => ({ body: JSON.stringify(data) }) }), async ({ baseUrl, evalPage, navigate }) => {
+    await navigate(`${baseUrl}/`, 800);
+    const csvText = await evalPage(`(async () => {
+      let captured;
+      const origCreate = URL.createObjectURL;
+      URL.createObjectURL = (blob) => { captured = blob; return 'blob:test'; };
+      try {
+        document.querySelector('[data-csv="t-demographics"]').click();
+        return await captured.text();
+      } finally {
+        URL.createObjectURL = origCreate;
+      }
+    })()`);
+    assert.ok(csvText.includes('"\'=HYPERLINK(""https://evil.example"",""Click"")\rnext"'), `Formula/CR not safely escaped in CSV:\n${csvText}`);
+    assert.ok(csvText.includes(',-3.5,years,'), `Real negative number must remain unquoted numeric in CSV:\n${csvText}`);
+  });
+});
