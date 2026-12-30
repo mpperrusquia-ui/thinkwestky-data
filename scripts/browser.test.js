@@ -356,3 +356,31 @@ test('H1: returning visitor receives updated data.json in a real browser', async
     assert.equal(afterV4, '2,777');
   });
 });
+
+test('H2: opening offline immediately after a single online visit renders all figures', async () => {
+  let offline = false;
+  await withTestBrowser(makeStaticHandler({ isOffline: () => offline }), async ({ baseUrl, evalPage, navigate }) => {
+    // Visit 1 online: installs and activates SW
+    await navigate(`${baseUrl}/`, 1000);
+    const swState = await evalPage(`navigator.serviceWorker.ready.then((r) => r.active?.state || null)`);
+    assert.equal(swState, 'activated');
+
+    // Immediately go offline without a second online visit
+    offline = true;
+    await navigate(`${baseUrl}/`, 800);
+    const snap = await evalPage(`({
+      lf: document.querySelector('#t-workforce tbody tr:first-child td:first-of-type')?.textContent?.trim(),
+      updated: document.querySelector('#updated')?.textContent?.trim(),
+      workforceRows: document.querySelectorAll('#t-workforce tbody tr').length,
+      schoolsRows: document.querySelectorAll('#t-schools tbody tr').length,
+      chartPaths: document.querySelectorAll('svg.plot path').length,
+      logoLoaded: document.querySelector('.brand img')?.naturalWidth > 0,
+    })`);
+    assert.equal(snap.lf, '2,554');
+    assert.equal(snap.updated, 'Data last refreshed December 5, 2026.');
+    assert.equal(snap.workforceRows, 4);
+    assert.equal(snap.schoolsRows, 3);
+    assert.equal(snap.chartPaths, 4);
+    assert.equal(snap.logoLoaded, true);
+  });
+});

@@ -244,3 +244,28 @@ test('H1: staleWhileRevalidate saves new data.json and notifies open clients whe
   const r3 = await sw.dispatchFetch(`${scope}data/data.json`);
   assert.equal(JSON.parse(r3.bodyText).metrics['fulton.labor_force'].value, 2777);
 });
+
+test('H2: install pre-caches data.json so offline fetch succeeds after a single visit', async () => {
+  const scope = 'https://example.org/thinkwestky-data/';
+  const v1 = JSON.stringify({ generated: '2026-12-05T19:54:44Z', metrics: { 'fulton.labor_force': { value: 2554 } } });
+  let online = true;
+  const sw = createSwHarness({
+    scope,
+    fetchImpl: async (req) => {
+      if (!online) throw new Error('offline');
+      if (req.url.endsWith('data/data.json')) {
+        return new Response(v1, { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response('ok', { status: 200 });
+    },
+  });
+
+  await sw.dispatchLifecycle('install');
+  await sw.dispatchLifecycle('activate');
+
+  // Go offline immediately without a second online visit
+  online = false;
+  const { response, bodyText } = await sw.dispatchFetch(`${scope}data/data.json`);
+  assert.equal(response.status, 200);
+  assert.equal(JSON.parse(bodyText).metrics['fulton.labor_force'].value, 2554);
+});

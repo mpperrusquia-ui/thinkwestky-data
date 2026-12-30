@@ -25,9 +25,13 @@ const DATA_URL = scoped('data/data.json');
 
 self.addEventListener('install', (e) => {
   e.waitUntil(
-    caches.open(SHELL_CACHE)
-      .then((c) => c.addAll(SHELL.map(scoped)))
-      .then(() => self.skipWaiting()),
+    Promise.all([
+      caches.open(SHELL_CACHE).then((c) => c.addAll(SHELL.map(scoped))),
+      caches.open(DATA_CACHE).then((c) =>
+        fetch(DATA_URL, { cache: 'no-cache' })
+          .then((res) => (res.ok ? c.put(DATA_URL, res) : undefined))
+          .catch(() => {})),
+    ]).then(() => self.skipWaiting()),
   );
 });
 
