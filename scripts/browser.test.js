@@ -384,3 +384,39 @@ test('H2: opening offline immediately after a single online visit renders all fi
     assert.equal(snap.logoLoaded, true);
   });
 });
+
+test('M1: captive-portal 200 OK HTML does not poison cache or wipe loaded figures, and app.js keeps data on failed reload', async () => {
+  const v1 = fs.readFileSync(path.join(ROOT, 'data/data.json'), 'utf8');
+  const v2 = makeV2Data();
+  let reply = { status: 200, contentType: 'application/json; charset=utf-8', body: v1 };
+
+  await withTestBrowser(makeStaticHandler({ getData: () => reply }), async ({ baseUrl, evalPage, navigate }) => {
+    // Visit 1: valid v1 loaded and cached
+    await navigate(`${baseUrl}/`, 1000);
+    assert.equal(await evalPage(`document.querySelector('#t-workforce tbody tr:first-child td:first-of-type')?.textContent?.trim()`), '2,554');
+
+    // Captive portal intercepts data.json with 200 OK HTML
+    reply = { status: 200, contentType: 'text/html; charset=utf-8', body: '<!doctype html><html><body>Hotel Wi-Fi Login</body></html>' };
+    await navigate(`${baseUrl}/`, 1200);
+    assert.equal(await evalPage(`document.querySelector('#t-workforce tbody tr:first-child td:first-of-type')?.textContent?.trim()`), '2,554');
+
+    // Also verify app.js directly keeps current figures if a background reload fails/returns HTML
+    const keptAfterFailedReload = await evalPage(`(async () => {
+      const origFetch = window.fetch;
+      window.fetch = async () => new Response('<html>portal</html>', { status: 200, headers: { 'Content-Type': 'text/html' } });
+      try {
+        navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: 'data-updated' } }));
+        await new Promise((r) => setTimeout(r, 200));
+        return document.querySelector('#t-workforce tbody tr:first-child td:first-of-type')?.textContent?.trim();
+      } finally {
+        window.fetch = origFetch;
+      }
+    })()`);
+    assert.equal(keptAfterFailedReload, '2,554', 'app.js wiped already-rendered figures on failed background reload');
+
+    // When real v2 arrives, page recovers and updates cleanly
+    reply = { status: 200, contentType: 'application/json; charset=utf-8', body: v2 };
+    await navigate(`${baseUrl}/`, 1200);
+    assert.equal(await evalPage(`document.querySelector('#t-workforce tbody tr:first-child td:first-of-type')?.textContent?.trim()`), '2,777');
+  });
+});

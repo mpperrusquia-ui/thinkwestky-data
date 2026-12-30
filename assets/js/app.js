@@ -21,6 +21,7 @@
   const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
   let data = { metrics: {} };
+  let hasLoaded = false;
   const M = (k) => data.metrics[k];
 
   // ------------------------------------------------------------ formatting
@@ -371,9 +372,15 @@
     try {
       const res = await fetch('data/data.json', { cache: 'no-cache' });
       if (!res.ok) throw new Error(res.status);
-      data = await res.json();
-      data.metrics = data.metrics || {};
+      const next = await res.json();
+      if (!next || typeof next !== 'object' || Array.isArray(next)
+        || !next.metrics || typeof next.metrics !== 'object' || Array.isArray(next.metrics)) {
+        throw new Error('Invalid data payload');
+      }
+      data = next;
+      hasLoaded = true;
     } catch {
+      if (hasLoaded) return;
       data = { metrics: {} };
     }
     render();

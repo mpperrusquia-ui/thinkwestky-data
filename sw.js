@@ -23,13 +23,27 @@ const SHELL = [
 const scoped = (p) => new URL(p, self.registration.scope).href;
 const DATA_URL = scoped('data/data.json');
 
+function isValidDataJson(text) {
+  try {
+    const parsed = JSON.parse(text);
+    return Boolean(parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      && parsed.metrics && typeof parsed.metrics === 'object' && !Array.isArray(parsed.metrics));
+  } catch {
+    return false;
+  }
+}
+
 self.addEventListener('install', (e) => {
   e.waitUntil(
     Promise.all([
       caches.open(SHELL_CACHE).then((c) => c.addAll(SHELL.map(scoped))),
       caches.open(DATA_CACHE).then((c) =>
         fetch(DATA_URL, { cache: 'no-cache' })
-          .then((res) => (res.ok ? c.put(DATA_URL, res) : undefined))
+          .then(async (res) => {
+            if (!res.ok) return;
+            const text = await res.clone().text();
+            if (isValidDataJson(text)) await c.put(DATA_URL, res);
+          })
           .catch(() => {})),
     ]).then(() => self.skipWaiting()),
   );
@@ -77,6 +91,7 @@ async function staleWhileRevalidate(e) {
   const network = fetch(DATA_URL, { cache: 'no-cache' }).then(async (res) => {
     if (!res.ok) return res;
     const fresh = await res.clone().text();
+    if (!isValidDataJson(fresh)) return res;
     await cache.put(DATA_URL, res.clone());
     // Tell open pages to re-render if the data changed under them.
     if (cached && fresh !== old) {

@@ -269,3 +269,56 @@ test('H2: install pre-caches data.json so offline fetch succeeds after a single 
   assert.equal(response.status, 200);
   assert.equal(JSON.parse(bodyText).metrics['fulton.labor_force'].value, 2554);
 });
+
+test('M1: sw.js ignores captive-portal HTML and malformed JSON 200 OK in install and staleWhileRevalidate', async () => {
+  const scope = 'https://example.org/thinkwestky-data/';
+  const v1 = JSON.stringify({ generated: '2026-12-05T19:54:44Z', metrics: { 'fulton.labor_force': { value: 2554 } } });
+  let replyBody = v1;
+  let replyType = 'application/json';
+  const messages = [];
+
+  const sw = createSwHarness({
+    scope,
+    clients: [{ postMessage: (msg) => messages.push(msg) }],
+    fetchImpl: async (req) => {
+      if (req.url.endsWith('data/data.json')) {
+        return new Response(replyBody, { status: 200, headers: { 'Content-Type': replyType } });
+      }
+      return new Response('ok', { status: 200 });
+    },
+  });
+
+  await sw.dispatchLifecycle('install');
+  await sw.dispatchLifecycle('activate');
+
+  // Captive portal returns 200 OK HTML
+  replyBody = '<html><body>Sign in to Airport Wi-Fi</body></html>';
+  replyType = 'text/html';
+  const r1 = await sw.dispatchFetch(`${scope}data/data.json`);
+  assert.equal(JSON.parse(r1.bodyText).metrics['fulton.labor_force'].value, 2554);
+  assert.equal(messages.length, 0, 'Must not broadcast data-updated for HTML response');
+
+  // Malformed schema JSON (missing metrics object)
+  replyBody = '{"status":"maintenance"}';
+  replyType = 'application/json';
+  await sw.dispatchFetch(`${scope}data/data.json`);
+  assert.equal(messages.length, 0, 'Must not broadcast data-updated for JSON without metrics');
+
+  // Subsequent request still serves valid cached v1 (cache was not poisoned)
+  const r2 = await sw.dispatchFetch(`${scope}data/data.json`);
+  assert.equal(JSON.parse(r2.bodyText).metrics['fulton.labor_force'].value, 2554);
+
+  // Install with captive-portal HTML must not cache it
+  const swBadInstall = createSwHarness({
+    scope,
+    fetchImpl: async (req) => {
+      if (req.url.endsWith('data/data.json')) {
+        return new Response('<html><body>Portal</body></html>', { status: 200, headers: { 'Content-Type': 'text/html' } });
+      }
+      return new Response('ok', { status: 200 });
+    },
+  });
+  await swBadInstall.dispatchLifecycle('install');
+  const dataCache = await swBadInstall.caches.open('thinkwestky-thinkwestky-data-data');
+  assert.equal(await dataCache.match(`${scope}data/data.json`), undefined, 'Install cached HTML portal as data.json');
+});
