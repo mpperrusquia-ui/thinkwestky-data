@@ -379,9 +379,10 @@ function renderEmbedHtml(config) {
 function renderEmbedScript(config) {
   const template = readFileSync(path.join(BASE_WEB_DIR, 'embed.js'), 'utf8');
   const replacements = {
+    "'__EMBED_ID__'": JSON.stringify(config.id),
     "'__EMBED_HEADING__'": JSON.stringify(config.page.heading),
   };
-  return template.replace(/'__EMBED_HEADING__'/g, (token) => replacements[token]);
+  return template.replace(/'__EMBED_ID__'|'__EMBED_HEADING__'/g, (token) => replacements[token]);
 }
 
 function renderManifest(config) {

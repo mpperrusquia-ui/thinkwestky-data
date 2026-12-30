@@ -1114,13 +1114,21 @@ async function getChildFrames(cdp, sessionId) {
   return (frameTree.childFrames || []).map((c) => c.frame);
 }
 
-async function evalInFrame(cdp, sessionId, frameId, expression) {
-  const { executionContextId } = await cdp.send('Page.createIsolatedWorld', { frameId, worldName: 'embed-test' }, sessionId);
-  const res = await cdp.send('Runtime.evaluate', { contextId: executionContextId, expression, awaitPromise: true, returnByValue: true }, sessionId);
-  if (res.exceptionDetails) {
-    throw new Error(res.exceptionDetails.exception?.description || res.exceptionDetails.text);
+async function evalInCrossSiteFrame(cdp, sessionId, urlPredicate, expression) {
+  const { targetInfos } = await cdp.send('Target.getTargets');
+  const target = targetInfos.find((t) => t.type === 'iframe' && urlPredicate(t.url));
+  if (target) {
+    const { sessionId: childSid } = await cdp.send('Target.attachToTarget', { targetId: target.targetId, flatten: true });
+    const res = await cdp.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, childSid);
+    if (res.exceptionDetails) {
+      throw new Error(res.exceptionDetails.exception?.description || res.exceptionDetails.text);
+    }
+    return res.result.value;
   }
-  return res.result.value;
+  const frames = await getChildFrames(cdp, sessionId);
+  const frame = frames.find((f) => urlPredicate(f.url));
+  assert.ok(frame, 'Expected matching child iframe');
+  return evalInFrame(cdp, sessionId, frame.id, expression);
 }
 
 async function waitForIframeHeights(evalPage, expectedCount, timeoutMs = 6000) {
@@ -1658,4 +1666,89 @@ test('3B main-page upgrade: returning visitor from live bcde6be upgrades cleanly
     assert.deepEqual(exceptions, []);
     assert.deepEqual(consoleErrors, []);
   });
+});
+
+// ---------------------------------------------------------------- Stage 3B correction tests (E1-E5)
+
+async function evalInFrame(cdp, sessionId, frameId, expression) {
+  const { executionContextId } = await cdp.send('Page.createIsolatedWorld', { frameId, worldName: 'embed-test' }, sessionId);
+  const res = await cdp.send('Runtime.evaluate', { contextId: executionContextId, expression, awaitPromise: true, returnByValue: true }, sessionId);
+  if (res.exceptionDetails) {
+    throw new Error(res.exceptionDetails.exception?.description || res.exceptionDetails.text);
+  }
+  return res.result.value;
+}
+
+async function withPartnerSite(handler, fn) {
+  const hostServer = http.createServer(handler);
+  await new Promise((r) => hostServer.listen(0, '127.0.0.1', r));
+  const { port } = hostServer.address();
+  // Use localhost while the tool runs on 127.0.0.1 so partner and tool are genuinely different sites.
+  const hostUrl = `http://localhost:${port}`;
+  try {
+    return await fn(hostUrl);
+  } finally {
+    hostServer.close();
+  }
+}
+
+test('E1: two builds on one page (in both script orders) each show their own data, and empty attribute still works', async () => {
+  const sampleData = fs.readFileSync(path.join(BUILT_SAMPLE_DIR, 'data/data.json'), 'utf8');
+  const sampleServer = http.createServer(makeStaticHandler({ siteDir: BUILT_SAMPLE_DIR, getData: () => ({ body: sampleData }) }));
+  await new Promise((r) => sampleServer.listen(0, '127.0.0.1', r));
+  const sampleUrl = `http://127.0.0.1:${sampleServer.address().port}`;
+  try {
+    await withTestBrowser(makeStaticHandler(), async ({ baseUrl: edpUrl, cdp, sessionId, evalPage, navigate, exceptions, consoleErrors }) => {
+      await withPartnerSite((req, res) => {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        if (req.url === '/order-a') {
+          res.end(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>
+            <div id="slot-edp" data-county-data="thinkwestky" data-section="workforce"></div>
+            <div id="slot-sample" data-county-data="sample" data-section="workforce"></div>
+            <script src="${edpUrl}/embed/v1/embed.js" async></script>
+            <script src="${sampleUrl}/embed/v1/embed.js" async></script>
+          </body></html>`);
+        } else if (req.url === '/order-b') {
+          res.end(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>
+            <div id="slot-edp" data-county-data="thinkwestky" data-section="workforce"></div>
+            <div id="slot-sample" data-county-data="sample" data-section="workforce"></div>
+            <script src="${sampleUrl}/embed/v1/embed.js" async></script>
+            <script src="${edpUrl}/embed/v1/embed.js" async></script>
+          </body></html>`);
+        } else {
+          res.end(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>
+            <div id="slot-empty" data-county-data data-section="workforce"></div>
+            <script src="${edpUrl}/embed/v1/embed.js" async></script>
+          </body></html>`);
+        }
+      }, async (partnerUrl) => {
+        for (const route of ['/order-a', '/order-b']) {
+          await navigate(`${partnerUrl}${route}`, 1100);
+          await waitForIframeHeights(evalPage, 2);
+          const srcs = await evalPage(`({
+            edpSrc: document.querySelector('#slot-edp iframe')?.src || '',
+            sampleSrc: document.querySelector('#slot-sample iframe')?.src || '',
+          })`);
+          assert.ok(srcs.edpSrc.startsWith(`${edpUrl}/embed/v1/`), `${route}: EDP slot loaded wrong build: ${srcs.edpSrc}`);
+          assert.ok(srcs.sampleSrc.startsWith(`${sampleUrl}/embed/v1/`), `${route}: sample slot loaded wrong build: ${srcs.sampleSrc}`);
+
+          const edpText = await evalInCrossSiteFrame(cdp, sessionId, (u) => u.startsWith(`${edpUrl}/embed/v1/`), `document.body.innerText`);
+          const sampleText = await evalInCrossSiteFrame(cdp, sessionId, (u) => u.startsWith(`${sampleUrl}/embed/v1/`), `document.body.innerText`);
+          assert.match(edpText, /Fulton County/);
+          assert.match(sampleText, /River County/);
+          assert.match(sampleText, /Sample data/);
+        }
+
+        // Single build with empty data-county-data attribute still works
+        await navigate(`${partnerUrl}/empty`, 900);
+        await waitForIframeHeights(evalPage, 1);
+        const text = await evalInCrossSiteFrame(cdp, sessionId, (u) => u.startsWith(`${edpUrl}/embed/v1/`), `document.body.innerText`);
+        assert.match(text, /Fulton County/);
+        assert.deepEqual(exceptions, []);
+        assert.deepEqual(consoleErrors, []);
+      });
+    });
+  } finally {
+    sampleServer.close();
+  }
 });

@@ -6,6 +6,7 @@
 (() => {
   'use strict';
 
+  const BUILD_ID = '__EMBED_ID__';
   const DEFAULT_TITLE = '__EMBED_HEADING__';
   const MIN_HEIGHT = 40;
   const MAX_HEIGHT = 20000;
@@ -82,6 +83,8 @@
   function mount(el) {
     if (!el || el.nodeType !== 1) return;
     if (!el.hasAttribute('data-county-data')) return;
+    const targetId = (el.getAttribute('data-county-data') || '').trim();
+    if (targetId && targetId !== BUILD_ID) return;
     if (el.getAttribute('data-county-data-mounted') === '1') return;
     el.setAttribute('data-county-data-mounted', '1');
     if (typeof getComputedStyle === 'function' && getComputedStyle(el).display === 'inline') {

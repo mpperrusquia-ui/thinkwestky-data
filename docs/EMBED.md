@@ -5,9 +5,9 @@ page by pasting two lines of HTML. The figures update automatically every month
 from federal sources, and every table keeps its source credits, dates, and
 **Not updated** notices.
 
-Replace `SITE` in the examples below with the web address of the published data
-page — for example, `https://mpperrusquia-ui.github.io/thinkwestky-data` (no
-trailing slash).
+Replace `SITE` with the web address of the published data page (for example,
+`https://mpperrusquia-ui.github.io/thinkwestky-data`, no trailing slash) and
+`BUILD_ID` with the site's build ID (for example, `thinkwestky`).
 
 ---
 
@@ -16,9 +16,21 @@ trailing slash).
 Paste these two lines wherever you want the data to appear on your page:
 
 ```html
-<div data-county-data></div>
+<div data-county-data="BUILD_ID"></div>
 <script src="https://SITE/embed/v1/embed.js" async></script>
 ```
+
+For the Fulton & Hickman County page, the snippet is:
+
+```html
+<div data-county-data="thinkwestky"></div>
+<script src="https://mpperrusquia-ui.github.io/thinkwestky-data/embed/v1/embed.js" async></script>
+```
+
+*(Putting the build ID in `data-county-data="..."` lets two different county
+builds appear on the same web page without mixing up their data. Leaving the
+value blank — `<div data-county-data></div>` — still works when a page shows
+only one build.)*
 
 **What this does:**
 
@@ -34,7 +46,7 @@ Paste these two lines wherever you want the data to appear on your page:
 Add `data-section="..."` to display a single topic:
 
 ```html
-<div data-county-data data-section="workforce"></div>
+<div data-county-data="BUILD_ID" data-section="workforce"></div>
 <script src="https://SITE/embed/v1/embed.js" async></script>
 ```
 
@@ -60,8 +72,8 @@ even the same section twice. You only need to include the `<script>` tag once
 embeds):
 
 ```html
-<div data-county-data data-section="workforce"></div>
-<div data-county-data data-section="schools"></div>
+<div data-county-data="BUILD_ID" data-section="workforce"></div>
+<div data-county-data="BUILD_ID" data-section="schools"></div>
 <script src="https://SITE/embed/v1/embed.js" async></script>
 ```
 
