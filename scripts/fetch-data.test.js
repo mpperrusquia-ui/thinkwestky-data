@@ -210,7 +210,14 @@ test('baseline: recorded two-county inputs reproduce all 57 metrics in the 2026-
     ...schools,
   }, new Set());
 
-  assert.deepEqual(combined, expected);
+  // Only expected difference from the 2026-12-05 fixture: C8 (L1) changes Census source_url to CENSUS_URL.
+  const expectedWithC8 = Object.fromEntries(
+    Object.entries(expected).map(([k, m]) => [
+      k,
+      m.dataset === 'census' ? { ...m, source_url: 'https://www.census.gov/programs-surveys/acs' } : m,
+    ]),
+  );
+  assert.deepEqual(combined, expectedWithC8);
 });
 
 // ---------------------------------------------------------------- Stage 2A regression tests
@@ -927,4 +934,36 @@ test('C7 (L6): buildLmaMetrics preserves preliminary flag when underlying county
   assert.equal(m['lma.labor_force'].preliminary, true);
   assert.equal(m['lma.unemployed'].preliminary, true);
   assert.equal(m['lma.unemployment_rate'].preliminary, true);
+});
+
+test('C8 (L1): buildCensusMetrics links source_url to the readable Census ACS page, not the JSON API', () => {
+  const baseMeta = {
+    B01003_001E: { label: 'Estimate!!Total', concept: 'Total Population' },
+    B01002_001E: { label: 'Estimate!!Median age --!!Total:' },
+    B19013_001E: { label: 'Estimate!!Median household income in the past 12 months (in 2024 inflation-adjusted dollars)' },
+    B19301_001E: { label: 'Estimate!!Per capita income in the past 12 months (in 2024 inflation-adjusted dollars)' },
+    B25077_001E: { label: 'Estimate!!Median value (dollars)' },
+    B17001_001E: { label: 'Estimate!!Total:', concept: 'Poverty Status in the Past 12 Months by Sex by Age' },
+    B17001_002E: { label: 'Estimate!!Total:!!Income in the past 12 months below poverty level:' },
+  };
+  const p = 'Estimate!!Percent!!AGE BY EDUCATIONAL ATTAINMENT!!Population 25 years and over!!';
+  const subjMeta = {
+    S1501_C02_014E: { label: `${p}High school graduate or higher` },
+    S1501_C02_015E: { label: `${p}Bachelor's degree or higher` },
+  };
+  const vars = resolveCensusVars(baseMeta, subjMeta);
+  const baseRows = [
+    ['NAME', 'B01003_001E', 'B01002_001E', 'B19013_001E', 'B19301_001E', 'B25077_001E', 'B17001_001E', 'B17001_002E', 'state', 'county'],
+    ['Fulton County, Kentucky', '6409', '40.9', '38217', '21434', '79100', '1000', '226', '21', '075'],
+    ['Hickman County, Kentucky', '4439', '45.2', '60867', '32313', '115700', '1000', '205', '21', '105'],
+  ];
+  const subjRows = [
+    ['NAME', 'S1501_C02_014E', 'S1501_C02_015E', 'state', 'county'],
+    ['Fulton County, Kentucky', '85.9', '16.1', '21', '075'],
+    ['Hickman County, Kentucky', '85.6', '15.1', '21', '105'],
+  ];
+  const m = buildCensusMetrics(2024, vars, baseRows, subjRows);
+  for (const [k, metric] of Object.entries(m)) {
+    assert.equal(metric.source_url, 'https://www.census.gov/programs-surveys/acs', `${k} pointed to ${metric.source_url}`);
+  }
 });

@@ -300,7 +300,7 @@ export function resolveCensusVars(baseVars, subjectVars) {
 export function buildCensusMetrics(vintage, vars, baseRows, subjectRows) {
   const period = `${vintage - 4}-${vintage}`;
   const source = `U.S. Census Bureau, American Community Survey 5-Year Estimates, ${vintage - 4}–${vintage}`;
-  const url = `https://api.census.gov/data/${vintage}/acs/acs5`;
+  const url = CENSUS_URL;
   const table = (rows) => {
     const [header, ...data] = rows;
     return Object.fromEntries(data.map((r) => [r[header.indexOf('county')], Object.fromEntries(header.map((h, i) => [h, r[i]]))]));
