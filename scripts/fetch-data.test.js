@@ -379,3 +379,23 @@ test('B1: refresh.yml runs npm run test:unit instead of browser tests', () => {
   assert.match(yml, /run:\s*npm run test:unit\b/);
   assert.doesNotMatch(yml, /run:\s*npm test\b/);
 });
+
+// ---------------------------------------------------------------- Stage 2B tests
+
+test('A1 (M7): rate tolerance scales with published count rounding and still rejects wrong rates', () => {
+  const base = (geo, lf, emp, un, rate) => ({
+    [`${geo}.labor_force`]: { value: lf, unit: 'persons', period: '2026-10', source: 'BLS', source_url: 'https://www.bls.gov/lau/', stale: false, dataset: 'bls' },
+    [`${geo}.employed`]: { value: emp, unit: 'persons', period: '2026-10', source: 'BLS', source_url: 'https://www.bls.gov/lau/', stale: false, dataset: 'bls' },
+    [`${geo}.unemployed`]: { value: un, unit: 'persons', period: '2026-10', source: 'BLS', source_url: 'https://www.bls.gov/lau/', stale: false, dataset: 'bls' },
+    [`${geo}.unemployment_rate`]: { value: rate, unit: 'percent', period: '2026-10', source: 'BLS', source_url: 'https://www.bls.gov/lau/', stale: false, dataset: 'bls' },
+  });
+
+  // Small valid county: unrounded 30.49 / 600.5 = 5.077% -> 5.1%, integer ratio = 4.992% (diff 0.108)
+  assert.deepEqual(sanityCheck(base('fulton', 601, 571, 30, 5.1)), []);
+  // Hickman-sized boundary rounding: unrounded 84.49 / 1853.51 = 4.558% -> 4.6%, integer ratio = 4.531% (diff 0.069)
+  assert.deepEqual(sanityCheck(base('hickman', 1854, 1770, 84, 4.6)), []);
+
+  // Truly wrong rates must still fail
+  assert.ok(sanityCheck(base('fulton', 601, 571, 30, 5.5)).some((p) => p.includes('does not match')));
+  assert.ok(sanityCheck(base('fulton', 2554, 2427, 127, 5.2)).some((p) => p.includes('does not match')));
+});

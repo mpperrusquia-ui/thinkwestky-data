@@ -391,7 +391,11 @@ export function sanityCheck(metrics, previous = {}) {
     }
     if (emp != null && emp === un) problems.push(`${geo}: employed equals unemployed (${emp})`);
     const rate = v(`${geo}.unemployment_rate`);
-    if (Math.abs((un / lf) * 100 - rate) > 0.051) {
+    // Published counts are rounded to integers (±0.5) and rates to 0.1% (±0.05);
+    // derive tolerance from worst-case rounding of unrounded counts.
+    const maxRate = lf > 0.5 ? ((un + 0.5) / (lf - 0.5)) * 100 + 0.055 : Infinity;
+    const minRate = lf > 0 ? (Math.max(0, un - 0.5) / (lf + 0.5)) * 100 - 0.055 : -Infinity;
+    if (rate < minRate || rate > maxRate) {
       problems.push(`${geo}: published rate ${rate} does not match unemployed/labor force (${round((un / lf) * 100, 2)})`);
     }
     const prior = previous[`${geo}.labor_force`]?.value;
