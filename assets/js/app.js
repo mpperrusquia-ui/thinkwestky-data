@@ -51,7 +51,8 @@
     }
   }
 
-  function fmtPeriod(p) {
+  function fmtPeriod(p, isSchool = false) {
+    if (isSchool) return schoolYear(p);
     let m;
     if ((m = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(p))) return `${MONTHS[+m[2] - 1]} ${m[1]}`;
     if ((m = /^(\d{4})-(\d{4})$/.exec(p))) return `${m[1]}–${m[2]}`;
@@ -73,7 +74,7 @@
       if (!seen.has(m.source)) seen.set(m.source, { source: m.source, url: m.source_url, periods: new Set(), notes: new Set(), stale: false });
       const e = seen.get(m.source);
       e.periods.add(m.period);
-      if (m.unit === 'students' || m.unit === 'fte' || m.unit === 'ratio') e.school = true;
+      if (m.dataset === 'schools' || m.unit === 'students' || m.unit === 'fte' || m.unit === 'ratio') e.school = true;
       if (m.note === 'preliminary' || m.preliminary === true) e.notes.add('preliminary');
       if (m.stale) e.stale = true;
     }

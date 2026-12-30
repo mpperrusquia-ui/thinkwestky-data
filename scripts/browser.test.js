@@ -724,3 +724,20 @@ test('C7 (L6): differing county months labeled, 44px touch targets, tap-outside 
     assert.match(check.schoolsAsof, /could not be refreshed/i, 'Stale explanation must appear inline without hover');
   });
 });
+
+test('C9 (L3): school year 2011-12 displays as 2011–12 school year, never December 2011', async () => {
+  const custom = JSON.parse(FIXTURE_DATA);
+  for (const [k, m] of Object.entries(custom.metrics)) {
+    if (m.dataset === 'schools') {
+      m.period = '2011-12';
+      // Even with a non-school unit (e.g. percent), dataset === 'schools' must prevent month formatting
+      if (k === 'schools.fulton_county.student_teacher_ratio') m.unit = 'percent';
+    }
+  }
+  await withTestBrowser(makeStaticHandler({ getData: () => ({ body: JSON.stringify(custom) }) }), async ({ baseUrl, evalPage, navigate }) => {
+    await navigate(`${baseUrl}/`, 800);
+    const schoolsText = await evalPage(`document.querySelector('#schools')?.textContent || ''`);
+    assert.ok(schoolsText.includes('2011–12 school year'), `Expected 2011–12 school year, got: ${schoolsText}`);
+    assert.ok(!schoolsText.includes('December 2011'), `Misformatted 2011-12 as December 2011: ${schoolsText}`);
+  });
+});

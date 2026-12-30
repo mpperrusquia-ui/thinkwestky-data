@@ -437,3 +437,9 @@ test('C6 (L4): app.js removes dead SVGNS, guards getScreenCTM, and validates num
   assert.match(js, /if\s*\(!ctm\)\s*return/, 'wireChart must guard null getScreenCTM()');
   assert.match(js, /Number\.isNaN\(d\.getTime\(\)\)/, 'render must guard Invalid Date for generated');
 });
+
+test('C9 (L3): app.js recognizes schools by dataset and formats 2011-12 as school year, not December 2011', () => {
+  const js = readFileSync(path.join(ROOT, 'assets/js/app.js'), 'utf8');
+  assert.match(js, /m\.dataset\s*===\s*'schools'/, 'asOf must identify school metrics by dataset as well as unit');
+  assert.match(js, /function fmtPeriod\(p,\s*isSchool\s*=\s*false\)/, 'fmtPeriod must accept isSchool guard');
+});
