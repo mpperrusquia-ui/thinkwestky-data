@@ -1751,3 +1751,36 @@ test('S6: buildSite refuses unsafe or foreign non-empty output folders and leave
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('3B config: rejects wrong value types in wording fields (e.g. object for cta.lead) and validates embed settings', () => {
+  const sampleCfg = JSON.parse(readFileSync(path.join(ROOT, 'builds', 'sample', 'config.json'), 'utf8'));
+  const edpRaw = JSON.parse(readFileSync(new URL('./fixtures/config-2026-12-30.json', import.meta.url), 'utf8'));
+  assert.deepEqual(validateConfig(sampleCfg), []);
+  assert.deepEqual(validateConfig(edpRaw), []);
+
+  const cases = [
+    ['object for cta.lead', { ...sampleCfg, cta: { lead: { text: 'bad' } } }, /cta\.lead:.*string/i],
+    ['number for cta.body', { ...sampleCfg, cta: { body: 42 } }, /cta\.body:.*string/i],
+    ['array for cta.aria_label', { ...sampleCfg, cta: { aria_label: ['a'] } }, /cta\.aria_label:.*string/i],
+    ['object for cta.phone', { ...sampleCfg, cta: { phone: {} } }, /cta\.phone:.*string/i],
+    ['object for contact.intro', { ...sampleCfg, contact: { intro: { x: 1 } } }, /contact\.intro:.*string/i],
+    ['boolean for contact.phone', { ...sampleCfg, contact: { phone: true } }, /contact\.phone:.*string/i],
+    ['array for contact.web_label', { ...sampleCfg, contact: { web_label: ['site'] } }, /contact\.web_label:.*string/i],
+    ['object for page.app_name', { ...sampleCfg, page: { ...sampleCfg.page, app_name: {} } }, /page\.app_name:.*string/i],
+    ['object for disabled header.logo.alt', { ...sampleCfg, header: { enabled: false, logo: { alt: {} } } }, /header\.logo\.alt:.*string/i],
+    ['unknown embed setting', { ...sampleCfg, embed: { header: false, bogus: true } }, /embed\.bogus: unknown/i],
+    ['non-boolean embed.header', { ...sampleCfg, embed: { header: 'yes' } }, /embed\.header: must be true or false/i],
+    ['embed.header true while header.enabled false', { ...sampleCfg, embed: { header: true } }, /embed\.header: requires header\.enabled/i],
+    ['embed.contact true without contact section', { ...sampleCfg, embed: { contact: true } }, /embed\.contact: requires the "contact" section/i],
+    ['embed.header true with #contact while embed.contact false', { ...edpRaw, embed: { header: true, contact: false } }, /embed\.header:.*#contact.*embed\.contact/i],
+  ];
+  for (const [label, cfg, pattern] of cases) {
+    const errs = validateConfig(cfg);
+    assert.ok(errs.length > 0, `3B config (${label}): expected error`);
+    assert.ok(errs.some((e) => pattern.test(e)), `3B config (${label}): expected ${pattern}, got ${JSON.stringify(errs)}`);
+  }
+
+  // Valid embed opt-in passes
+  assert.deepEqual(validateConfig({ ...edpRaw, embed: { header: true, contact: true } }), []);
+  assert.deepEqual(validateConfig({ ...edpRaw, embed: { header: false, contact: false } }), []);
+});

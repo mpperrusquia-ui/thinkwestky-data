@@ -78,9 +78,10 @@ const STATE_TO_FIPS = {
 const ALLOWED_TOP_KEYS = new Set([
   'id', 'legacy_cache_prefix', 'site_url', 'user_agent', 'sample_notice',
   'counties', 'comparisons', 'school_districts', 'sources', 'sections',
-  'files', 'csv_prefix', 'page', 'header', 'cta', 'contact',
+  'files', 'csv_prefix', 'page', 'header', 'cta', 'contact', 'embed',
   'theme', 'icons', 'validation',
 ]);
+const ALLOWED_EMBED_KEYS = new Set(['header', 'contact']);
 const ALLOWED_COUNTY_KEYS = new Set(['key', 'name', 'short_name', 'state', 'fips']);
 const ALLOWED_COMPARISON_KEYS = new Set(['key', 'name', 'csv_name', 'series', 'dash']);
 const ALLOWED_DISTRICT_KEYS = new Set(['key', 'name', 'county', 'state', 'state_fips', 'leaid']);
@@ -434,8 +435,13 @@ export function validateConfig(cfg, { buildDir = null } = {}) {
   }
 
   // Optional contact / CTA
-  const checkContactFields = (obj, prefix, allowed) => {
+  const checkContactFields = (obj, prefix, allowed, stringFields) => {
     checkUnknownKeys(obj, allowed, prefix, errors);
+    for (const f of stringFields) {
+      if (obj[f] != null && (typeof obj[f] !== 'string' || !obj[f].trim())) {
+        errors.push(`${prefix}.${f}: must be a non-empty string when provided`);
+      }
+    }
     if (obj.email != null && (typeof obj.email !== 'string' || !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(obj.email))) {
       errors.push(`${prefix}.email: must be a valid email address`);
     }
@@ -448,11 +454,11 @@ export function validateConfig(cfg, { buildDir = null } = {}) {
   };
   if (cfg.contact != null) {
     if (!isPlainObject(cfg.contact)) errors.push('contact: must be an object');
-    else checkContactFields(cfg.contact, 'contact', ALLOWED_CONTACT_KEYS);
+    else checkContactFields(cfg.contact, 'contact', ALLOWED_CONTACT_KEYS, ['intro', 'phone', 'web_label']);
   }
   if (cfg.cta != null) {
     if (!isPlainObject(cfg.cta)) errors.push('cta: must be an object');
-    else checkContactFields(cfg.cta, 'cta', ALLOWED_CTA_KEYS);
+    else checkContactFields(cfg.cta, 'cta', ALLOWED_CTA_KEYS, ['aria_label', 'lead', 'body', 'phone']);
   }
 
   // Rendered anchor targets on the page (used to verify header.action.href #anchors)
@@ -480,6 +486,13 @@ export function validateConfig(cfg, { buildDir = null } = {}) {
             checkRelativeAsset(cfg.header.logo.src, 'header.logo.src', buildDir, errors);
             if (typeof cfg.header.logo.alt !== 'string' || !cfg.header.logo.alt.trim()) {
               errors.push('header.logo.alt: must be a non-empty string');
+            }
+          } else {
+            if (cfg.header.logo.src != null && typeof cfg.header.logo.src !== 'string') {
+              errors.push('header.logo.src: must be a string when provided');
+            }
+            if (cfg.header.logo.alt != null && typeof cfg.header.logo.alt !== 'string') {
+              errors.push('header.logo.alt: must be a string when provided');
             }
           }
           if (cfg.header.logo.url != null && !isHttpsUrl(cfg.header.logo.url)) {
@@ -511,8 +524,39 @@ export function validateConfig(cfg, { buildDir = null } = {}) {
                 errors.push(`header.action.href: anchor "${href}" targets a section that is not rendered on this page`);
               }
             }
+          } else {
+            if (cfg.header.action.label != null && typeof cfg.header.action.label !== 'string') {
+              errors.push('header.action.label: must be a string when provided');
+            }
+            if (cfg.header.action.href != null && typeof cfg.header.action.href !== 'string') {
+              errors.push('header.action.href: must be a string when provided');
+            }
           }
         }
+      }
+    }
+  }
+
+  // Optional embed chrome settings (header/logo and contact are OFF by default in embeds)
+  if (cfg.embed != null) {
+    if (!isPlainObject(cfg.embed)) {
+      errors.push('embed: must be an object');
+    } else {
+      checkUnknownKeys(cfg.embed, ALLOWED_EMBED_KEYS, 'embed', errors);
+      if (cfg.embed.header != null && typeof cfg.embed.header !== 'boolean') {
+        errors.push('embed.header: must be true or false');
+      }
+      if (cfg.embed.contact != null && typeof cfg.embed.contact !== 'boolean') {
+        errors.push('embed.contact: must be true or false');
+      }
+      if (cfg.embed.header === true && cfg.header?.enabled !== true) {
+        errors.push('embed.header: requires header.enabled to be true');
+      }
+      if (cfg.embed.contact === true && (!validSectionsPresent.has('contact') || !isPlainObject(cfg.contact))) {
+        errors.push('embed.contact: requires the "contact" section and a contact block');
+      }
+      if (cfg.embed.header === true && cfg.header?.action?.href === '#contact' && cfg.embed.contact !== true) {
+        errors.push('embed.header: header.action.href "#contact" requires embed.contact to be true');
       }
     }
   }
@@ -639,6 +683,7 @@ export function normalizeConfig(cfg) {
       ...(cfg.files || {}),
     },
     header: cfg.header || { enabled: false },
+    embed: { header: false, contact: false, ...(cfg.embed || {}) },
     theme,
     validation,
   };
