@@ -610,7 +610,23 @@
 
   document.addEventListener('click', (e) => {
     const b = e.target.closest('[data-csv]');
-    if (b) downloadCsv(b.dataset.csv);
+    if (b) {
+      downloadCsv(b.dataset.csv);
+      return;
+    }
+    if (IS_EMBED && e.isTrusted && window.parent && window.parent !== window) {
+      const link = e.target.closest('a[href^="#"]');
+      if (link) {
+        const id = link.getAttribute('href').slice(1);
+        const target = id ? document.getElementById(id) : null;
+        const canScrollSelf = document.documentElement.scrollHeight > window.innerHeight + 2;
+        if (target && !target.hidden && !canScrollSelf) {
+          link.focus({ preventScroll: true });
+          const top = Math.max(0, Math.round(target.getBoundingClientRect().top + window.scrollY));
+          window.parent.postMessage({ type: 'county-data-scroll', top }, '*');
+        }
+      }
+    }
   });
 
   if ('serviceWorker' in navigator) {

@@ -1752,3 +1752,98 @@ test('E1: two builds on one page (in both script orders) each show their own dat
     sampleServer.close();
   }
 });
+
+test('E2: internal embed links scroll partner page on real click and Enter (cross-site), reject spoofed/out-of-range/unrequested messages, and plain iframe still scrolls inside itself', async () => {
+  await withTestBrowser(makeStaticHandler(), async ({ baseUrl: edpUrl, cdp, sessionId, evalPage, navigate, setViewport, exceptions, consoleErrors }) => {
+    await withPartnerSite((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      if (req.url === '/plain') {
+        res.end(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body style="margin:0;padding:40px 16px;">
+          <iframe id="plain" src="${edpUrl}/embed/v1/" title="County Data" width="100%" height="420" style="border:0;"></iframe>
+        </body></html>`);
+      } else {
+        res.end(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body style="margin:0;">
+          <div style="height:200px;background:#eee;">Partner hero</div>
+          <div id="slot" data-county-data="thinkwestky"></div>
+          <div style="height:800px;background:#eee;">Partner footer</div>
+          <script src="${edpUrl}/embed/v1/embed.js" async></script>
+        </body></html>`);
+      }
+    }, async (partnerUrl) => {
+      await setViewport(1280, 800, false);
+      await navigate(`${partnerUrl}/`, 1100);
+      await waitForIframeHeights(evalPage, 1);
+
+      // 1. Unrequested scroll message before any user interaction MUST be ignored
+      await evalInCrossSiteFrame(cdp, sessionId, (u) => u.startsWith(`${edpUrl}/embed/v1/`),
+        `window.parent.postMessage({ type: 'county-data-scroll', top: 1500 }, '*')`);
+      await sleep(200);
+      assert.equal(await evalPage(`Math.round(window.scrollY)`), 0, 'Unrequested scroll message must be ignored');
+
+      // 2. Real mouse click on "Schools" TOC link inside cross-site iframe
+      const iframeRect = await evalPage(`(() => { const r = document.querySelector('#slot iframe').getBoundingClientRect(); return { left: r.left, top: r.top, height: r.height }; })()`);
+      const schoolsInfo = await evalInCrossSiteFrame(cdp, sessionId, (u) => u.startsWith(`${edpUrl}/embed/v1/`), `(() => {
+        const a = document.querySelector('#embed-toc a[href="#schools"]').getBoundingClientRect();
+        const s = document.getElementById('schools').getBoundingClientRect();
+        return { cx: a.left + a.width / 2, cy: a.top + a.height / 2, targetTop: Math.round(s.top + window.scrollY) };
+      })()`);
+      const clickX = iframeRect.left + schoolsInfo.cx;
+      const clickY = iframeRect.top + schoolsInfo.cy;
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: clickX, y: clickY, button: 'left', clickCount: 1 }, sessionId);
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: clickX, y: clickY, button: 'left', clickCount: 1 }, sessionId);
+      await sleep(300);
+      const yAfterClick = await evalPage(`Math.round(window.scrollY)`);
+      const expectedSchoolsY = Math.round(iframeRect.top + schoolsInfo.targetTop);
+      assert.ok(
+        Math.abs(yAfterClick - expectedSchoolsY) <= 40,
+        `Clicking "Schools" must scroll partner page near ${expectedSchoolsY}px, got ${yAfterClick}px`,
+      );
+
+      // 3. Real Enter key press on "Unemployment history" TOC link inside cross-site iframe
+      await evalPage(`window.scrollTo(0, 0)`);
+      await sleep(150);
+      const historyTop = await evalInCrossSiteFrame(cdp, sessionId, (u) => u.startsWith(`${edpUrl}/embed/v1/`), `(() => {
+        const a = document.querySelector('#embed-toc a[href="#history"]');
+        a.focus();
+        const s = document.getElementById('history').getBoundingClientRect();
+        return Math.round(s.top + window.scrollY);
+      })()`);
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, sessionId);
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, sessionId);
+      await sleep(300);
+      const yAfterEnter = await evalPage(`Math.round(window.scrollY)`);
+      const expectedHistoryY = Math.round(iframeRect.top + historyTop);
+      assert.ok(
+        Math.abs(yAfterEnter - expectedHistoryY) <= 40,
+        `Pressing Enter on "Unemployment history" must scroll partner page near ${expectedHistoryY}px, got ${yAfterEnter}px`,
+      );
+
+      // 4. Fake (wrong origin/source) and out-of-range scroll messages MUST be ignored
+      await evalPage(`window.scrollTo(0, 0)`);
+      await sleep(100);
+      await evalPage(`window.postMessage({ type: 'county-data-scroll', top: 1200 }, '*')`);
+      await evalInCrossSiteFrame(cdp, sessionId, (u) => u.startsWith(`${edpUrl}/embed/v1/`), `(() => {
+        for (const bad of [-20, NaN, Infinity, '500', 99999, null]) {
+          window.parent.postMessage({ type: 'county-data-scroll', top: bad }, '*');
+        }
+      })()`);
+      await sleep(250);
+      assert.equal(await evalPage(`Math.round(window.scrollY)`), 0, 'Fake and out-of-range scroll messages must be ignored');
+
+      // 5. Plain fixed-height iframe still scrolls inside itself on real click
+      await navigate(`${partnerUrl}/plain`, 1000);
+      const plainRect = await evalPage(`(() => { const r = document.getElementById('plain').getBoundingClientRect(); return { left: r.left, top: r.top }; })()`);
+      const plainLink = await evalInCrossSiteFrame(cdp, sessionId, (u) => u.startsWith(`${edpUrl}/embed/v1/`), `(() => {
+        const a = document.querySelector('#embed-toc a[href="#schools"]').getBoundingClientRect();
+        return { cx: a.left + a.width / 2, cy: a.top + a.height / 2 };
+      })()`);
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: plainRect.left + plainLink.cx, y: plainRect.top + plainLink.cy, button: 'left', clickCount: 1 }, sessionId);
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: plainRect.left + plainLink.cx, y: plainRect.top + plainLink.cy, button: 'left', clickCount: 1 }, sessionId);
+      await sleep(300);
+      const plainInnerY = await evalInCrossSiteFrame(cdp, sessionId, (u) => u.startsWith(`${edpUrl}/embed/v1/`), `Math.round(window.scrollY)`);
+      assert.ok(plainInnerY > 1000, `Plain fixed-height iframe must still scroll inside itself, got inner scrollY=${plainInnerY}`);
+      assert.deepEqual(exceptions, []);
+      assert.deepEqual(consoleErrors, []);
+    });
+  });
+});

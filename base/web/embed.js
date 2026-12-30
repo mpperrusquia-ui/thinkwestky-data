@@ -49,10 +49,7 @@
     if (!e.source) return;
     const d = e.data;
     if (!d || typeof d !== 'object' || Array.isArray(d)) return;
-    if (d.type !== 'county-data-resize') return;
-    const h = d.height;
-    if (typeof h !== 'number' || !Number.isFinite(h)) return;
-    if (h < MIN_HEIGHT || h > MAX_HEIGHT) return;
+    if (d.type !== 'county-data-resize' && d.type !== 'county-data-scroll') return;
 
     let entry = null;
     for (let i = frames.length - 1; i >= 0; i--) {
@@ -68,10 +65,27 @@
     }
     if (!entry) return;
 
-    const px = Math.ceil(h);
-    if (px === entry.lastHeight) return;
-    entry.lastHeight = px;
-    entry.iframe.style.height = `${px}px`;
+    if (d.type === 'county-data-resize') {
+      const h = d.height;
+      if (typeof h !== 'number' || !Number.isFinite(h)) return;
+      if (h < MIN_HEIGHT || h > MAX_HEIGHT) return;
+      const px = Math.ceil(h);
+      if (px === entry.lastHeight) return;
+      entry.lastHeight = px;
+      entry.iframe.style.height = `${px}px`;
+      return;
+    }
+
+    if (d.type === 'county-data-scroll') {
+      if (document.activeElement !== entry.iframe) return;
+      if (navigator.userActivation && !navigator.userActivation.isActive) return;
+      const top = d.top;
+      const maxTop = Math.max(entry.iframe.clientHeight, entry.iframe.offsetHeight);
+      if (typeof top !== 'number' || !Number.isFinite(top) || top < 0 || top > maxTop) return;
+      const rect = entry.iframe.getBoundingClientRect();
+      const targetY = Math.max(0, Math.round(window.scrollY + rect.top + top));
+      window.scrollTo({ top: targetY, behavior: 'auto' });
+    }
   }
 
   function ensureListener() {
