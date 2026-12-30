@@ -14,11 +14,18 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const EDP_BUILD_DIR = path.join(ROOT, 'builds', 'fulton-hickman');
 const SAMPLE_BUILD_DIR = path.join(ROOT, 'builds', 'sample');
 const FIXTURE_DATA = path.join(ROOT, 'scripts', 'fixtures', 'data-2026-12-05.json');
+const FIXTURE_CONFIG_PATH = path.join(ROOT, 'scripts', 'fixtures', 'config-2026-12-30.json');
 
 const TMP_ROOT = mkdtempSync(path.join(os.tmpdir(), 'twky-sw-test-'));
-const BUILT_EDP_DIR = path.join(TMP_ROOT, 'edp-site');
+// Build a fixed fixture site decoupled from live builds/fulton-hickman/config.json (S3).
+const FIXTURE_BUILD_DIR = path.join(TMP_ROOT, 'fixture-build');
+cpSync(path.join(EDP_BUILD_DIR, 'assets'), path.join(FIXTURE_BUILD_DIR, 'assets'), { recursive: true });
+writeFileSync(path.join(FIXTURE_BUILD_DIR, 'config.json'), readFileSync(FIXTURE_CONFIG_PATH, 'utf8'));
+const BUILT_EDP_DIR = path.join(TMP_ROOT, 'fixture-site');
+const BUILT_REAL_EDP_DIR = path.join(TMP_ROOT, 'real-edp-site');
 const BUILT_SAMPLE_DIR = path.join(TMP_ROOT, 'sample-site');
-const edpBuild = buildSite({ buildDir: EDP_BUILD_DIR, outDir: BUILT_EDP_DIR, dataFile: FIXTURE_DATA });
+const edpBuild = buildSite({ buildDir: FIXTURE_BUILD_DIR, outDir: BUILT_EDP_DIR, dataFile: FIXTURE_DATA });
+const realEdpBuild = buildSite({ buildDir: EDP_BUILD_DIR, outDir: BUILT_REAL_EDP_DIR });
 const sampleBuild = buildSite({ buildDir: SAMPLE_BUILD_DIR, outDir: BUILT_SAMPLE_DIR });
 const SW_PATH = path.join(BUILT_EDP_DIR, 'sw.js');
 
@@ -633,10 +640,13 @@ test('3A config-only: adding a county, changing colors, hiding a section, and to
   }
 });
 
-test('3A sample build sanity: sample data passes manifest and asset checks', () => {
+test('3A sample build sanity: sample and live EDP builds assemble cleanly without sites.json', () => {
   assert.ok(sampleBuild.files.includes('index.html'));
   assert.ok(sampleBuild.files.includes('sw.js'));
   assert.ok(sampleBuild.files.includes('data/data.json'));
   assert.ok(edpBuild.files.includes('data/data.json'));
-  assert.ok(!edpBuild.files.some((f) => f.includes('sites.json')), 'sites.json must never be published');
+  assert.ok(realEdpBuild.files.includes('index.html'));
+  assert.ok(realEdpBuild.files.includes('sw.js'));
+  assert.ok(realEdpBuild.files.includes('data/data.json'));
+  assert.ok(!realEdpBuild.files.some((f) => f.includes('sites.json')), 'sites.json must never be published');
 });

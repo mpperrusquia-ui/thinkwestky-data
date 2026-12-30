@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { execFileSync, spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
-import { loadConfig, validateConfig } from '../base/core/config.js';
+import { loadConfig, normalizeConfig, validateConfig } from '../base/core/config.js';
 import { fetchJson } from '../base/core/http.js';
 import { figuresChanged, merge } from '../base/core/merge.js';
 import { comparePeriods, parsePeriod, sanityCheck } from '../base/core/validate.js';
@@ -18,12 +18,12 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const EDP_BUILD_DIR = path.join(ROOT, 'builds', 'fulton-hickman');
-const { config: EDP_CONFIG } = loadConfig(EDP_BUILD_DIR);
+const FIXTURE_CONFIG = normalizeConfig(JSON.parse(readFileSync(new URL('./fixtures/config-2026-12-30.json', import.meta.url), 'utf8')));
 
-const buildBlsMetrics = (raw, cfg = EDP_CONFIG) => _buildBlsMetrics(raw, cfg);
-const buildCensusMetrics = (vintage, vars, baseRows, subjRows, counties = EDP_CONFIG.counties) =>
+const buildBlsMetrics = (raw, cfg = FIXTURE_CONFIG) => _buildBlsMetrics(raw, cfg);
+const buildCensusMetrics = (vintage, vars, baseRows, subjRows, counties = FIXTURE_CONFIG.counties) =>
   _buildCensusMetrics(vintage, vars, baseRows, subjRows, counties);
-const fetchSchools = (year, opts, districts = EDP_CONFIG.school_districts) =>
+const fetchSchools = (year, opts, districts = FIXTURE_CONFIG.school_districts) =>
   _fetchSchools(districts, year, opts);
 
 const obs = (year, period, value) => ({ year, period, value: String(value), footnotes: [{}] });
@@ -684,7 +684,7 @@ test('A5 (M2): per-source validation isolates a failing source as stale, publish
     };
 
     const res = await runRefresh({
-      buildDir: EDP_BUILD_DIR,
+      config: FIXTURE_CONFIG,
       dataFile,
       lmaFile,
       overridesFile,
@@ -709,7 +709,7 @@ test('A5 (M2): per-source validation isolates a failing source as stale, publish
     // When nothing valid can be written (empty prior data + all sources fail), exit 1 and write nothing
     const emptyDataFile = path.join(dir, 'empty-data.json');
     const resEmpty = await runRefresh({
-      buildDir: EDP_BUILD_DIR,
+      config: FIXTURE_CONFIG,
       dataFile: emptyDataFile,
       lmaFile,
       overridesFile,
@@ -903,7 +903,7 @@ test('B3 (last_checked): writes last_checked on every completed run (exit 0 or 2
 
     // 1. Completed run (exit 0) with ZERO metric changes -> last_checked updates, generated stays Dec 5
     const r0 = await runRefresh({
-      buildDir: EDP_BUILD_DIR,
+      config: FIXTURE_CONFIG,
       dataFile,
       lmaFile,
       overridesFile,
@@ -926,7 +926,7 @@ test('B3 (last_checked): writes last_checked on every completed run (exit 0 or 2
 
     // 2. Completed partial run (exit 2) with one failing source -> last_checked updates
     const r2 = await runRefresh({
-      buildDir: EDP_BUILD_DIR,
+      config: FIXTURE_CONFIG,
       dataFile,
       lmaFile,
       overridesFile,
@@ -970,7 +970,7 @@ test('R5: generated moves only when a figure value, unit, or period changes or a
 
     // 1. Failing source flips stale=true only -> generated MUST stay Dec 5, stale mark MUST be saved
     const rStale = await runRefresh({
-      buildDir: EDP_BUILD_DIR,
+      config: FIXTURE_CONFIG,
       dataFile,
       lmaFile,
       overridesFile,
@@ -994,7 +994,7 @@ test('R5: generated moves only when a figure value, unit, or period changes or a
     const censusNewUrl = byDataset('census');
     for (const m of Object.values(censusNewUrl)) m.source_url = 'https://www.census.gov/programs-surveys/acs';
     const rLinks = await runRefresh({
-      buildDir: EDP_BUILD_DIR,
+      config: FIXTURE_CONFIG,
       dataFile,
       lmaFile,
       overridesFile,
@@ -1026,7 +1026,7 @@ test('R5: generated moves only when a figure value, unit, or period changes or a
     blsNext['fulton.unemployment_rate'].value = 5.0;
     blsNext['fulton.unemployment_rate'].period = '2026-11';
     const rVal = await runRefresh({
-      buildDir: EDP_BUILD_DIR,
+      config: FIXTURE_CONFIG,
       dataFile,
       lmaFile,
       overridesFile,
@@ -1215,7 +1215,7 @@ test('C8 (L1): buildCensusMetrics links source_url to the readable Census ACS pa
 test('3A config: validateConfig rejects every class of bad configuration with clear field and problem messages', () => {
   const sampleCfg = JSON.parse(readFileSync(path.join(ROOT, 'builds', 'sample', 'config.json'), 'utf8'));
   assert.deepEqual(validateConfig(sampleCfg), []);
-  assert.deepEqual(validateConfig(EDP_CONFIG, { buildDir: EDP_BUILD_DIR }), []);
+  assert.ok(loadConfig(EDP_BUILD_DIR).config, 'Live EDP build config must be valid');
 
   const cases = [
     ['non-object', null, /config: must be a JSON object/],
