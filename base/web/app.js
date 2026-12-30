@@ -1,26 +1,13 @@
-// Renders data/data.json into the page. No dependencies.
+// Unbranded county data renderer. Reads assets/site-config.json and data/data.json.
+// Zero dependencies. Source credits, dates, and stale markings always show.
 (() => {
   'use strict';
 
-  const COUNTIES = [
-    { key: 'fulton', name: 'Fulton County' },
-    { key: 'hickman', name: 'Hickman County' },
-  ];
-  const DISTRICTS = [
-    { key: 'fulton_county', name: 'Fulton County Schools', county: 'Fulton' },
-    { key: 'fulton_independent', name: 'Fulton Independent Schools', county: 'Fulton' },
-    { key: 'hickman_county', name: 'Hickman County Schools', county: 'Hickman' },
-  ];
-  // Validated categorical palette (fixed order; see README "Chart colors").
-  const SERIES = [
-    { key: 'fulton', name: 'Fulton Co.', color: '#2f5fb3' },
-    { key: 'hickman', name: 'Hickman Co.', color: '#e0303c' },
-    { key: 'kentucky', name: 'Kentucky', color: '#16998a' },
-    { key: 'us', name: 'U.S.', color: '#c27c0e', dash: '6 4' },
-  ];
+  const DEFAULT_COLORS = ['#2f5fb3', '#e0303c', '#16998a', '#c27c0e', '#7b4fa2', '#2e7d32'];
   const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   const STALE_CHECK_MS = 45 * 24 * 60 * 60 * 1000;
 
+  let cfg = { counties: [], comparisons: [], school_districts: [], sections: [], chart_colors: DEFAULT_COLORS, csv_prefix: 'county-data', print_source: '' };
   let data = { metrics: {} };
   let hasLoaded = false;
   const M = (k) => data.metrics[k];
@@ -51,16 +38,39 @@
     }
   }
 
-  function fmtPeriod(p, isSchool = false) {
+  const schoolYear = (p) => String(p ?? '').replace('-', '–');
+
+  // Format a period using explicit period_type first; fall back to pattern only for pre-3A data.
+  function fmtPeriod(p, periodType = null) {
     if (p == null) return '';
     const s = String(p);
-    if (isSchool) return schoolYear(s);
+    if (periodType === 'school_year') return schoolYear(s);
+    if (periodType === 'year') return s;
+    if (periodType === 'year_range') {
+      const m = /^(\d{4})-(\d{4})$/.exec(s);
+      return m ? `${m[1]}–${m[2]}` : s;
+    }
+    if (periodType === 'month') {
+      const m = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(s);
+      return m ? `${MONTHS[+m[2] - 1]} ${m[1]}` : s;
+    }
+    // Legacy fallback for pre-3A snapshots without period_type.
     let m;
     if ((m = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(s))) return `${MONTHS[+m[2] - 1]} ${m[1]}`;
     if ((m = /^(\d{4})-(\d{4})$/.exec(s))) return `${m[1]}–${m[2]}`;
     return s;
   }
-  const schoolYear = (p) => String(p ?? '').replace('-', '–');
+
+  function inferPeriodType(m) {
+    if (m?.period_type) return m.period_type;
+    if (m?.dataset === 'schools' || m?.unit === 'students' || m?.unit === 'fte' || m?.unit === 'ratio') return 'school_year';
+    if (typeof m?.period === 'string') {
+      if (/^\d{4}-\d{4}$/.test(m.period)) return 'year_range';
+      if (/^\d{4}-(0[1-9]|1[0-2])$/.test(m.period)) return 'month';
+      if (/^\d{4}$/.test(m.period)) return 'year';
+    }
+    return null;
+  }
 
   // A value cell, visibly marked when stale.
   function cell(m) {
@@ -69,25 +79,32 @@
     return `<span class="${m.stale ? 'stale' : ''}">${esc(fmt(m))}</span>${tag}`;
   }
 
-  // "As of" line: every distinct source + period among the metrics shown.
+  // "As of" line: every distinct source + period among the metrics shown. Always displayed.
   function asOf(metrics, extra = '') {
     const seen = new Map();
     for (const m of metrics.filter(Boolean)) {
-      if (!seen.has(m.source)) seen.set(m.source, { source: m.source, url: m.source_url, periods: new Set(), notes: new Set(), stale: false });
+      if (!seen.has(m.source)) {
+        seen.set(m.source, { source: m.source, url: m.source_url, periods: new Map(), notes: new Set(), stale: false });
+      }
       const e = seen.get(m.source);
-      e.periods.add(m.period);
-      if (m.dataset === 'schools' || m.unit === 'students' || m.unit === 'fte' || m.unit === 'ratio') e.school = true;
+      const pt = inferPeriodType(m);
+      if (m.period != null) e.periods.set(String(m.period), pt);
+      if (pt === 'school_year') e.school = true;
       if (m.note === 'preliminary' || m.preliminary === true) e.notes.add('preliminary');
       if (m.stale) e.stale = true;
     }
     if (!seen.size) return '';
     const hasStale = [...seen.values()].some((e) => e.stale);
     const periodText = (e) => {
-      const ps = [...e.periods].sort();
-      if (e.school) return `${ps.map(schoolYear).join(' and ')} school year${ps.length > 1 ? 's' : ''}`;
-      // A run of annual periods collapses to a range: 2020–2025.
-      if (ps.length > 1 && ps.every((p) => /^\d{4}$/.test(p))) return `${ps[0]}–${ps[ps.length - 1]}`;
-      return ps.map((p) => fmtPeriod(p)).join(', ');
+      const entries = [...e.periods.entries()].sort(([a], [b]) => a.localeCompare(b));
+      const ps = entries.map(([p]) => p);
+      if (e.school || entries.every(([, t]) => t === 'school_year')) {
+        return `${ps.map((p) => schoolYear(p)).join(' and ')} school year${ps.length > 1 ? 's' : ''}`;
+      }
+      if (ps.length > 1 && entries.every(([p, t]) => t === 'year' || /^\d{4}$/.test(p))) {
+        return `${ps[0]}–${ps[ps.length - 1]}`;
+      }
+      return entries.map(([p, t]) => fmtPeriod(p, t)).join(', ');
     };
     const parts = [...seen.values()].map((e) => {
       const href = safeUrl(e.url);
@@ -95,7 +112,7 @@
       const label = href ? `<a href="${esc(href)}">${esc(src)}</a>` : esc(src);
       const pText = periodText(e);
       const periodPart = src.includes(pText) ? '' : `, ${esc(pText)}`;
-      const notesPart = e.notes.size ? ` (${[...e.notes].map(esc).join(', ')})` : '';
+      const notesPart = e.notes.size ? ` (${[...e.notes].map((n) => esc(n)).join(', ')})` : '';
       const stalePart = e.stale ? ' <span class="stale-tag">Not updated</span>' : '';
       return `${label}${periodPart}${notesPart}${stalePart}`;
     });
@@ -105,14 +122,14 @@
 
   // ------------------------------------------------------------ tables + CSV
 
-  // rows: [{ label, cells: [metric | string] }]; csv: [{ geo, measure, m }]
-  function table({ id, caption, head, rows, csv, csvName }) {
+  const csvStore = {};
+  function table({ id, caption, head, rows, csv, csvName, tableClass = '' }) {
     const thead = `<tr>${head.map((h, i) => `<th scope="col"${i ? ' class="num"' : ''}>${esc(h)}</th>`).join('')}</tr>`;
     const tbody = rows.map((r) =>
       `<tr><th scope="row">${esc(r.label)}${r.sub ? `<span class="sub">${esc(r.sub)}</span>` : ''}</th>${r.cells.map((c) => `<td class="num">${typeof c === 'string' ? esc(c) : cell(c)}</td>`).join('')}</tr>`).join('');
     csvStore[id] = { rows: csv, name: csvName };
     return `<div class="table-block">
-      <div class="table-scroll"><table id="${esc(id)}">
+      <div class="table-scroll"><table id="${esc(id)}"${tableClass ? ` class="${esc(tableClass)}"` : ''}>
         <caption>${esc(caption)}</caption>
         <thead>${thead}</thead><tbody>${tbody}</tbody>
       </table></div>
@@ -120,11 +137,9 @@
     </div>`;
   }
 
-  const csvStore = {};
   function csvField(v) {
     if (typeof v === 'number' && Number.isFinite(v)) return String(v);
     let s = String(v ?? '');
-    // Neutralize spreadsheet formulas while preserving real negative numbers.
     if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = `'${s}`;
     return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   }
@@ -135,7 +150,7 @@
     const header = ['Geography', 'Measure', 'Value', 'Unit', 'Period', 'Source', 'Source URL', 'Stale'];
     const lines = [header, ...rows.filter((r) => r.m).map(({ geo, measure, m }) =>
       [geo, measure, m.value, m.unit, m.period, m.source, m.source_url, m.stale ? 'yes' : 'no'])];
-    const blob = new Blob([`${lines.map((l) => l.map(csvField).join(',')).join('\r\n')}\r\n`], { type: 'text/csv;charset=utf-8' });
+    const blob = new Blob([`${lines.map((l) => l.map((v) => csvField(v)).join(',')).join('\r\n')}\r\n`], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = `${name}.csv`;
@@ -145,22 +160,42 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
 
-  // Build rows × counties table data from a list of [measureKey, label].
   function countyTable(id, caption, measures, csvName, countyHeaders = null) {
-    const rows = measures.map(([k, label]) => ({ label, cells: COUNTIES.map((c) => M(`${c.key}.${k}`)) }));
-    const csv = measures.flatMap(([k, label]) => COUNTIES.map((c) => ({ geo: `${c.name}, KY`, measure: label, m: M(`${c.key}.${k}`) })));
+    const counties = cfg.counties || [];
+    const rows = measures.map(([k, label]) => ({ label, cells: counties.map((c) => M(`${c.key}.${k}`)) }));
+    const csv = measures.flatMap(([k, label]) => counties.map((c) => ({ geo: `${c.name}, ${c.state}`, measure: label, m: M(`${c.key}.${k}`) })));
     return {
-      html: table({ id, caption, head: ['', ...(countyHeaders || COUNTIES.map((c) => c.name))], rows, csv, csvName }),
+      html: table({ id, caption, head: ['', ...(countyHeaders || counties.map((c) => c.name))], rows, csv, csvName }),
       metrics: csv.map((r) => r.m),
     };
   }
 
   const empty = '<p class="na">These figures are not available yet. Check back after the next monthly update, or contact us for current numbers.</p>';
 
+  function buildSeries() {
+    const colors = cfg.chart_colors?.length ? cfg.chart_colors : DEFAULT_COLORS;
+    const list = [
+      ...(cfg.counties || []).map((c) => ({
+        key: c.key,
+        name: c.short_name || c.name,
+        csvName: `${c.name}, ${c.state}`,
+        dash: null,
+      })),
+      ...(cfg.comparisons || []).map((c) => ({
+        key: c.key,
+        name: c.name,
+        csvName: c.csv_name || c.name,
+        dash: c.dash || null,
+      })),
+    ];
+    return list.map((s, i) => ({ ...s, color: colors[i % colors.length] }));
+  }
+
   // ------------------------------------------------------------ sections
 
   function renderWorkforce() {
-    const cards = COUNTIES.map((c) => {
+    const counties = cfg.counties || [];
+    const cards = counties.map((c) => {
       const lf = M(`${c.key}.labor_force`);
       const rate = M(`${c.key}.unemployment_rate`);
       if (!lf && !rate) return '';
@@ -171,49 +206,54 @@
           <div><dt>Labor force</dt><dd>${cell(lf)}</dd></div>
           <div><dt>Unemployment rate</dt><dd>${cell(rate)}</dd></div>
         </dl>
-        ${pMetric?.period ? `<p class="card-period">${esc(fmtPeriod(pMetric.period))}${pMetric.note === 'preliminary' ? ', preliminary' : ''}</p>` : ''}
+        ${pMetric?.period ? `<p class="card-period">${esc(fmtPeriod(pMetric.period, inferPeriodType(pMetric)))}${pMetric.note === 'preliminary' ? ', preliminary' : ''}</p>` : ''}
       </div>`;
     }).join('');
     if (!cards) return empty;
-    const wfPeriods = COUNTIES.map((c) => (M(`${c.key}.labor_force`) || M(`${c.key}.unemployment_rate`))?.period || null);
-    const distinctWfPeriods = new Set(wfPeriods.filter(Boolean));
+    const wfMetrics = counties.map((c) => M(`${c.key}.labor_force`) || M(`${c.key}.unemployment_rate`) || null);
+    const distinctWfPeriods = new Set(wfMetrics.map((m) => m?.period).filter(Boolean));
     const countyHeaders = distinctWfPeriods.size > 1
-      ? COUNTIES.map((c, i) => (wfPeriods[i] ? `${c.name} (${fmtPeriod(wfPeriods[i])})` : c.name))
+      ? counties.map((c, i) => (wfMetrics[i]?.period ? `${c.name} (${fmtPeriod(wfMetrics[i].period, inferPeriodType(wfMetrics[i]))})` : c.name))
       : null;
     const t = countyTable('t-workforce', 'Labor force, latest month', [
       ['labor_force', 'Labor force'],
       ['employed', 'Employed'],
       ['unemployed', 'Unemployed'],
       ['unemployment_rate', 'Unemployment rate'],
-    ], 'fulton-hickman-labor-force', countyHeaders);
+    ], `${cfg.csv_prefix || 'county'}-labor-force`, countyHeaders);
     return `<div class="cards">${cards}</div>${t.html}${asOf(t.metrics, 'Not seasonally adjusted. By place of residence.')}`;
   }
 
-  function historyYears() {
+  function historyYears(series) {
     const years = new Set();
+    const firstKey = series[0]?.key;
+    if (!firstKey) return [];
+    const prefix = `${firstKey}.unemployment_rate_annual.`;
     for (const k of Object.keys(data.metrics)) {
-      const m = /^fulton\.unemployment_rate_annual\.(\d{4})$/.exec(k);
-      if (m) years.add(m[1]);
+      if (!k.startsWith(prefix)) continue;
+      const yr = k.slice(prefix.length);
+      if (/^\d{4}$/.test(yr)) years.add(yr);
     }
     return [...years].sort();
   }
 
   function renderHistory() {
-    const years = historyYears();
+    const series = buildSeries();
+    const years = historyYears(series);
     if (!years.length) return empty;
     const get = (s, y) => M(`${s}.unemployment_rate_annual.${y}`);
-    const rows = years.map((y) => ({ label: y, cells: SERIES.map((s) => get(s.key, y)) }));
-    const geoName = { fulton: 'Fulton County, KY', hickman: 'Hickman County, KY', kentucky: 'Kentucky', us: 'United States' };
-    const csv = years.flatMap((y) => SERIES.map((s) => ({ geo: geoName[s.key], measure: 'Unemployment rate, annual average', m: get(s.key, y) })));
+    const rows = years.map((y) => ({ label: y, cells: series.map((s) => get(s.key, y)) }));
+    const csv = years.flatMap((y) => series.map((s) => ({ geo: s.csvName, measure: 'Unemployment rate, annual average', m: get(s.key, y) })));
     const html = table({
       id: 't-history',
       caption: 'Unemployment rate, annual average',
-      head: ['Year', 'Fulton Co.', 'Hickman Co.', 'Kentucky', 'U.S.'],
+      head: ['Year', ...series.map((s) => s.name)],
       rows,
       csv,
       csvName: 'unemployment-rate-annual',
+      tableClass: `cols-${series.length}`,
     });
-    return `${chart(years, get)}${html}${asOf(csv.map((r) => r.m), 'Annual averages, not seasonally adjusted.')}`;
+    return `${chart(years, series, get)}${html}${asOf(csv.map((r) => r.m), 'Annual averages, not seasonally adjusted.')}`;
   }
 
   function renderRegion() {
@@ -241,21 +281,26 @@
       ['median_home_value', 'Median value, owner-occupied home'],
       ['pct_hs_or_higher', 'High school graduate or higher (age 25+)'],
       ['pct_bachelors_or_higher', "Bachelor's degree or higher (age 25+)"],
-    ], 'fulton-hickman-demographics');
+    ], `${cfg.csv_prefix || 'county'}-demographics`);
     if (!t.metrics.some(Boolean)) return empty;
     return `${t.html}${asOf(t.metrics, 'Five-year estimates describe the whole period, not a single year. Dollar figures are inflation-adjusted to the final year.')}`;
   }
 
   function renderSchools() {
+    const districts = cfg.school_districts || [];
     const get = (d, k) => M(`schools.${d.key}.${k}`);
-    if (!DISTRICTS.some((d) => get(d, 'enrollment'))) return empty;
-    const rows = DISTRICTS.map((d) => {
+    if (!districts.some((d) => get(d, 'enrollment'))) return empty;
+    const rows = districts.map((d) => {
       const e = get(d, 'enrollment');
-      return { label: d.name.replace(/ Schools$/, ''), sub: e ? `${schoolYear(e.period)} school year` : '', cells: [e, get(d, 'teachers_fte'), get(d, 'student_teacher_ratio')] };
+      return {
+        label: d.name.replace(/ Schools$/, ''),
+        sub: e ? `${fmtPeriod(e.period, 'school_year')} school year` : '',
+        cells: [e, get(d, 'teachers_fte'), get(d, 'student_teacher_ratio')],
+      };
     });
-    const csv = DISTRICTS.flatMap((d) => [
+    const csv = districts.flatMap((d) => [
       ['enrollment', 'Enrollment'], ['teachers_fte', 'Teachers (FTE)'], ['student_teacher_ratio', 'Students per teacher'],
-    ].map(([k, label]) => ({ geo: `${d.name} (${d.county} County, KY)`, measure: label, m: get(d, k) })));
+    ].map(([k, label]) => ({ geo: `${d.name} (${d.county} County, ${d.state})`, measure: label, m: get(d, k) })));
     const html = table({
       id: 't-schools',
       caption: 'Public school districts',
@@ -269,17 +314,16 @@
 
   // ------------------------------------------------------------ chart
 
-  function chart(years, get) {
-    // Draw at the real on-screen width so 12px text stays 12px on phones.
+  function chart(years, series, get) {
     const avail = document.querySelector('[data-render="history"]')?.clientWidth || 640;
     const W = Math.round(Math.max(300, Math.min(640, avail)));
     const H = W < 500 ? 240 : 300;
     const last = years.length - 1;
-    const endVals = SERIES.map((s) => ({ s, v: get(s.key, years[last])?.value }))
+    const endVals = series.map((s) => ({ s, v: get(s.key, years[last])?.value }))
       .filter((l) => typeof l.v === 'number' && Number.isFinite(l.v));
     const maxEndChars = Math.max(0, ...endVals.map((l) => `${l.s.name} ${l.v.toFixed(1)}%`.length));
     const pad = { t: 16, r: Math.max(126, Math.ceil(maxEndChars * 7.6) + 12), b: 32, l: 36 };
-    const vals = years.flatMap((y) => SERIES.map((s) => get(s.key, y)?.value)).filter((v) => typeof v === 'number' && Number.isFinite(v));
+    const vals = years.flatMap((y) => series.map((s) => get(s.key, y)?.value)).filter((v) => typeof v === 'number' && Number.isFinite(v));
     if (!vals.length) return '';
     const yMax = Math.max(2, Math.ceil(Math.max(...vals) / 2) * 2);
     const x = (i) => pad.l + (years.length === 1 ? 0 : (i * (W - pad.l - pad.r)) / (years.length - 1));
@@ -307,7 +351,7 @@
     }
     const xTicks = tickIndices.map((i) => `<text class="tick" x="${x(i)}" y="${H - 10}" text-anchor="middle">${esc(years[i])}</text>`).join('');
 
-    const lines = SERIES.map((s) => {
+    const lines = series.map((s) => {
       const pts = years.map((yr, i) => [x(i), get(s.key, yr)?.value]).filter(([, v]) => typeof v === 'number' && Number.isFinite(v));
       if (!pts.length) return '';
       const d = pts.map(([px, v], i) => `${i ? 'L' : 'M'}${px.toFixed(1)},${y(v).toFixed(1)}`).join('');
@@ -315,7 +359,6 @@
       return `<g class="series"><path d="${d}" stroke="${esc(s.color)}"${s.dash ? ` stroke-dasharray="${esc(s.dash)}"` : ''}/>${dots}</g>`;
     }).join('');
 
-    // Direct labels at the line ends, nudged apart and clamped inside the SVG box.
     const labels = endVals
       .map((l) => ({ ...l, ly: y(l.v) }))
       .sort((a, b) => a.ly - b.ly);
@@ -327,13 +370,13 @@
     const endLabels = labels.map((l) => `<text class="end-label" x="${x(last) + 10}" y="${l.ly + 4}">${esc(l.s.name)} ${l.v.toFixed(1)}%</text>`).join('');
 
     const first = years[0], lastYr = years[last];
-    const summary = SERIES.map((s) => {
+    const summary = series.map((s) => {
       const a = get(s.key, first)?.value, b = get(s.key, lastYr)?.value;
       return typeof a === 'number' && Number.isFinite(a) && typeof b === 'number' && Number.isFinite(b)
         ? `${s.name} ${a.toFixed(1)}% in ${first} and ${b.toFixed(1)}% in ${lastYr}` : '';
     }).filter(Boolean).join('; ');
 
-    const legend = SERIES.map((s) => `<li><svg width="22" height="10" aria-hidden="true"><line x1="1" x2="21" y1="5" y2="5" stroke="${esc(s.color)}" stroke-width="2.5"${s.dash ? ' stroke-dasharray="4 3"' : ''}/></svg>${esc(s.name)}</li>`).join('');
+    const legend = series.map((s) => `<li><svg width="22" height="10" aria-hidden="true"><line x1="1" x2="21" y1="5" y2="5" stroke="${esc(s.color)}" stroke-width="2.5"${s.dash ? ' stroke-dasharray="4 3"' : ''}/></svg>${esc(s.name)}</li>`).join('');
 
     return `<figure class="chart" data-years='${esc(JSON.stringify(years))}' data-w="${W}" data-l="${pad.l}" data-r="${pad.r}">
       <ul class="legend" aria-hidden="true">${legend}</ul>
@@ -352,7 +395,8 @@
     </figure>`;
   }
 
-  function wireChart(root, get) {
+  function wireChart(root, series, get) {
+    if (!root) return;
     const fig = root.querySelector('figure.chart');
     if (!fig) return;
     const years = JSON.parse(fig.dataset.years);
@@ -378,7 +422,7 @@
       const heading = document.createElement('strong');
       heading.textContent = String(years[i]);
       tip.appendChild(heading);
-      for (const s of SERIES) {
+      for (const s of series) {
         const m = get(s.key, years[i]);
         const row = document.createElement('span');
         const swatch = document.createElement('i');
@@ -418,22 +462,27 @@
     };
     for (const [name, fn] of Object.entries(sections)) {
       const el = document.querySelector(`[data-render="${name}"]`);
+      if (!el) continue;
       const html = fn();
       if (name === 'region') {
-        // Shown only once the county list is confirmed and data exists.
-        document.getElementById('region').hidden = !html;
-        document.getElementById('toc-region').hidden = !html;
+        const regEl = document.getElementById('region');
+        const tocEl = document.getElementById('toc-region');
+        if (regEl) regEl.hidden = !html;
+        if (tocEl) tocEl.hidden = !html;
       }
       el.innerHTML = html || '';
     }
-    wireChart(document.querySelector('[data-render="history"]'), (s, y) => M(`${s}.unemployment_rate_annual.${y}`));
+    const histEl = document.querySelector('[data-render="history"]');
+    if (histEl) wireChart(histEl, buildSeries(), (s, y) => M(`${s}.unemployment_rate_annual.${y}`));
 
     const updated = document.getElementById('updated');
     const d = data.generated ? new Date(data.generated) : null;
-    if (d && !Number.isNaN(d.getTime())) {
-      updated.textContent = `Data last refreshed ${d.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' })}.`;
-    } else {
-      updated.textContent = '';
+    if (updated) {
+      if (d && !Number.isNaN(d.getTime())) {
+        updated.textContent = `Data last refreshed ${d.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' })}.`;
+      } else {
+        updated.textContent = '';
+      }
     }
     const notice = document.getElementById('stale-notice');
     if (notice) {
@@ -450,11 +499,27 @@
         notice.hidden = true;
       }
     }
-    const acs = M('fulton.population');
-    document.getElementById('acs-vintage').textContent = acs ? `, ${fmtPeriod(acs.period)}` : '';
+    const acsEl = document.getElementById('acs-vintage');
+    if (acsEl) {
+      const firstCounty = cfg.counties?.[0]?.key;
+      const acs = firstCounty ? M(`${firstCounty}.population`) : null;
+      acsEl.textContent = acs ? `, ${fmtPeriod(acs.period, inferPeriodType(acs))}` : '';
+    }
+  }
+
+  let configReady = null;
+  function loadSiteConfig() {
+    if (!configReady) {
+      configReady = fetch('assets/site-config.json')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((next) => { if (next && typeof next === 'object') cfg = next; })
+        .catch(() => {});
+    }
+    return configReady;
   }
 
   async function load() {
+    await loadSiteConfig();
     try {
       const res = await fetch('data/data.json', { cache: 'no-cache' });
       if (!res.ok) throw new Error(res.status);
@@ -480,17 +545,20 @@
 
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
-    // The worker revalidates data.json in the background; re-render if it changed.
     navigator.serviceWorker.addEventListener('message', (e) => {
       if (e.data?.type === 'data-updated') load();
     });
   }
 
   window.addEventListener('beforeprint', () => {
-    document.querySelector('.site-footer').dataset.printed = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
+    const footer = document.querySelector('.site-footer');
+    if (!footer) return;
+    const dateStr = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
+    footer.dataset.printed = cfg.print_source
+      ? `Printed ${dateStr} ${cfg.print_source}`
+      : `Printed ${dateStr}.`;
   });
 
-  // Redraw only the chart when the available width actually changes (rotation, resize).
   let lastWidth = null;
   function syncChartWidth() {
     lastWidth = document.querySelector('[data-render="history"]')?.clientWidth || 0;
@@ -505,7 +573,7 @@
     window.__chartTimer = setTimeout(() => {
       if (!el) return;
       el.innerHTML = renderHistory() || '';
-      wireChart(el, (s, y) => M(`${s}.unemployment_rate_annual.${y}`));
+      wireChart(el, buildSeries(), (s, y) => M(`${s}.unemployment_rate_annual.${y}`));
     }, 150);
   });
 

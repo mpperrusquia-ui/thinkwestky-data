@@ -1,26 +1,20 @@
-@font-face {
-  font-family: 'Montserrat';
-  src: url('../fonts/montserrat-latin-wght.woff2') format('woff2');
-  font-weight: 400 800;
-  font-display: swap;
-}
-
 :root {
-  --navy: #1a428a;
-  --navy-dark: #12306a;
-  --red: #f5333f;
-  --red-ink: #c8202b;
+  --accent: #2c4a6b;
+  --accent-dark: #1e354f;
+  --accent-2: #5a6b7c;
+  --accent-2-ink: #374759;
+  --accent-2-hover: #263442;
   --ink: #242427;
   --ink-2: #4a4c52;
   --muted: #6c6d74;
   --line: #e2e3e6;
   --surface: #ffffff;
   --page: #f7f7f8;
-  --tint: #eef2f9;
+  --tint: #f2f4f7;
   --stale-bg: #fff3cd;
   --stale-ink: #7a5300;
   --radius: 10px;
-  --font-head: 'Montserrat', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-head: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --font-body: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   color-scheme: light;
 }
@@ -37,14 +31,14 @@ body {
   font: 16px/1.55 var(--font-body);
 }
 
-h1, h2, h3 { font-family: var(--font-head); color: var(--navy); line-height: 1.2; margin: 0 0 .5em; }
+h1, h2, h3 { font-family: var(--font-head); color: var(--accent); line-height: 1.2; margin: 0 0 .5em; }
 h1 { font-size: 1.75rem; font-weight: 800; letter-spacing: -.01em; }
 h2 { font-size: 1.35rem; font-weight: 700; }
 h3 { font-size: 1.05rem; font-weight: 700; }
 
-a { color: var(--navy); text-underline-offset: 2px; }
-a:hover { color: var(--red-ink); }
-:focus-visible { outline: 3px solid var(--red); outline-offset: 2px; border-radius: 3px; }
+a { color: var(--accent); text-underline-offset: 2px; }
+a:hover { color: var(--accent-2-ink); }
+:focus-visible { outline: 3px solid var(--accent-2); outline-offset: 2px; border-radius: 3px; }
 
 .wrap { max-width: 960px; margin: 0 auto; padding: 0 16px; }
 
@@ -56,7 +50,7 @@ a:hover { color: var(--red-ink); }
 .site-header {
   position: sticky; top: 0; z-index: 5;
   background: var(--surface);
-  border-bottom: 3px solid var(--navy);
+  border-bottom: 3px solid var(--accent);
   padding-top: env(safe-area-inset-top);
 }
 .header-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 64px; }
@@ -69,12 +63,17 @@ a:hover { color: var(--red-ink); }
   font: 600 .95rem/1 var(--font-head);
   text-decoration: none; cursor: pointer;
 }
-.btn-contact { background: var(--red-ink); color: #fff; }
-.btn-contact:hover { background: #a11822; color: #fff; }
+.btn-contact { background: var(--accent-2-ink); color: #fff; }
+.btn-contact:hover { background: var(--accent-2-hover); color: #fff; }
 
 /* ------------------------------------------------------------ intro + toc */
 
 .intro { padding: 28px 0 8px; }
+.sample-banner {
+  margin: 0 0 12px; padding: 8px 12px; border-radius: 8px;
+  background: var(--stale-bg); color: var(--stale-ink); border: 1px solid #e6c65a;
+  font-size: .9rem; font-weight: 600;
+}
 .lede { font-size: 1.05rem; color: var(--ink-2); margin: 0 0 8px; max-width: 42em; }
 .updated { color: var(--muted); font-size: .9rem; margin: 0; }
 .stale-notice {
@@ -96,7 +95,7 @@ a:hover { color: var(--red-ink); }
   font-size: .9rem; text-decoration: none; color: var(--ink-2);
 }
 .toc a[hidden] { display: none; }
-.toc a:hover { border-color: var(--navy); color: var(--navy); }
+.toc a:hover { border-color: var(--accent); color: var(--accent); }
 
 /* ------------------------------------------------------------ sections */
 
@@ -114,7 +113,7 @@ section[hidden] { display: none; }
 .cards { display: grid; grid-template-columns: 1fr; gap: 12px; margin-bottom: 20px; }
 .card {
   background: var(--tint); border-radius: var(--radius); padding: 16px;
-  border-left: 4px solid var(--navy);
+  border-left: 4px solid var(--accent);
 }
 .card h3 { margin-bottom: 10px; }
 .card dl { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 0; }
@@ -125,7 +124,7 @@ section[hidden] { display: none; }
 .card-period { margin: 10px 0 0; font-size: .85rem; color: var(--muted); }
 
 .cta {
-  background: var(--navy); color: #fff; border-radius: var(--radius);
+  background: var(--accent); color: #fff; border-radius: var(--radius);
   padding: 18px 16px; margin: 16px 0;
 }
 .cta p { margin: 0 0 10px; }
@@ -142,7 +141,7 @@ table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nu
 @media (min-width: 640px) { table { font-size: .95rem; } }
 caption { text-align: left; font: 700 .95rem var(--font-head); color: var(--ink); padding-bottom: 8px; }
 th, td { padding: 9px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
-thead th { font-size: .78rem; font-weight: 600; color: var(--ink-2); border-bottom: 2px solid var(--navy); vertical-align: bottom; }
+thead th { font-size: .78rem; font-weight: 600; color: var(--ink-2); border-bottom: 2px solid var(--accent); vertical-align: bottom; }
 th, td { padding: 9px 6px; }
 @media (min-width: 640px) { th, td { padding: 9px 10px; } }
 tbody th { font-weight: 500; }
@@ -150,17 +149,17 @@ tbody th .sub { display: block; font-size: .78rem; color: var(--muted); font-wei
 th:first-child, td:first-child { padding-left: 0; }
 .num { text-align: right; white-space: nowrap; }
 thead th.num { white-space: normal; }
-#t-history .num { width: 20%; }
+#t-history.cols-4 .num { width: 20%; }
 .num .stale-tag { display: block; width: max-content; margin: 3px 0 0 auto; }
 tbody tr:last-child th, tbody tr:last-child td { border-bottom: 0; }
 
 .btn-csv {
   margin-top: 10px; min-height: 44px; padding: 0 14px;
-  background: var(--surface); color: var(--navy);
-  border: 1.5px solid var(--navy); font-size: .85rem;
+  background: var(--surface); color: var(--accent);
+  border: 1.5px solid var(--accent); font-size: .85rem;
 }
 .btn-csv::before { content: '↓'; margin-right: 6px; }
-.btn-csv:hover { background: var(--navy); color: #fff; }
+.btn-csv:hover { background: var(--accent); color: #fff; }
 
 .asof { font-size: .82rem; color: var(--muted); margin: 14px 0 0; }
 .asof-label { font-weight: 600; color: var(--ink-2); }
@@ -200,7 +199,7 @@ tbody tr:last-child th, tbody tr:last-child td { border-bottom: 0; }
 
 /* ------------------------------------------------------------ contact + footer */
 
-.contact { border-top: 4px solid var(--red) !important; }
+.contact { border-top: 4px solid var(--accent-2) !important; }
 .contact-list { list-style: none; padding: 0; margin: 12px 0 0; display: grid; gap: 10px; }
 .contact-list li { display: flex; gap: 12px; align-items: baseline; font-size: 1.1rem; }
 .contact-list .label { width: 4.5em; flex: none; font-size: .8rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
@@ -228,7 +227,7 @@ tbody tr:last-child th, tbody tr:last-child td { border-bottom: 0; }
 @media print {
   @page { margin: 14mm 12mm; }
   body { background: #fff; font-size: 10.5pt; }
-  .site-header { position: static; border-bottom: 2px solid var(--navy); }
+  .site-header { position: static; border-bottom: 2px solid var(--accent); }
   .btn-contact, .toc, .btn-csv, .skip, .tooltip, noscript { display: none !important; }
   .wrap { max-width: none; padding: 0; }
   .intro { padding-top: 12px; }
@@ -236,16 +235,16 @@ tbody tr:last-child th, tbody tr:last-child td { border-bottom: 0; }
   #history { break-inside: auto; }
   .chart, .table-block, .cards { break-inside: avoid; }
   .cards { grid-template-columns: 1fr 1fr; }
-  .card { border: 1px solid var(--line); border-left: 4px solid var(--navy); }
+  .card { border: 1px solid var(--line); border-left: 4px solid var(--accent); }
   .card dd { font-size: 1.5rem; }
-  .cta { background: none; color: var(--ink); border: 1.5px solid var(--navy); display: block; }
-  .cta a { color: var(--navy); }
-  .contact { border: 1.5px solid var(--red) !important; padding: 12px !important; }
+  .cta { background: none; color: var(--ink); border: 1.5px solid var(--accent); display: block; }
+  .cta a { color: var(--accent); }
+  .contact { border: 1.5px solid var(--accent-2) !important; padding: 12px !important; }
   .asof a::after, .sources a::after { content: ' (' attr(href) ')'; font-weight: normal; word-break: break-all; }
   .stale-tag, .stale-notice { border: 1px solid #000; background: none; color: #000; }
   a { color: inherit; text-decoration: none; }
   .site-footer[data-printed]::after {
-    content: 'Printed ' attr(data-printed) ' from the Fulton-Hickman Counties EDP data page.';
+    content: attr(data-printed);
     display: block; margin-top: 8px; color: var(--muted);
   }
 }

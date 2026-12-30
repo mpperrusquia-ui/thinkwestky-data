@@ -1,0 +1,330 @@
+// Static site builder: combines base/web + one build's config, assets, and data
+// into _site/, with deterministic automatic service worker version hashing.
+// Zero dependencies. If validation or assembly fails, nothing is written to outDir.
+
+import crypto from 'node:crypto';
+import {
+  cpSync, existsSync, mkdirSync, readdirSync, readFileSync,
+  renameSync, rmSync, statSync, writeFileSync,
+} from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { loadConfig } from './config.js';
+
+const BASE_WEB_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'web');
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+})[c]);
+
+function listFilesRecursive(rootDir, currentDir = rootDir) {
+  const out = [];
+  for (const entry of readdirSync(currentDir, { withFileTypes: true })) {
+    const full = path.join(currentDir, entry.name);
+    if (entry.isDirectory()) {
+      out.push(...listFilesRecursive(rootDir, full));
+    } else if (entry.isFile()) {
+      out.push(path.relative(rootDir, full).split(path.sep).join('/'));
+    }
+  }
+  return out.sort();
+}
+
+function renderThemeCss(theme) {
+  const lines = [];
+  if (theme.heading_font) {
+    const relFont = path.posix.relative('assets/css', theme.heading_font.file.split(path.sep).join('/'));
+    lines.push(
+      '@font-face {',
+      `  font-family: '${theme.heading_font.family}';`,
+      `  src: url('${relFont}') format('woff2');`,
+      `  font-weight: ${theme.heading_font.weight || '400 800'};`,
+      '  font-display: swap;',
+      '}',
+      '',
+    );
+  }
+  const vars = [
+    `  --accent: ${theme.accent};`,
+    `  --accent-dark: ${theme.accent_dark};`,
+    `  --accent-2: ${theme.accent_2};`,
+    `  --accent-2-ink: ${theme.accent_2_ink};`,
+    `  --accent-2-hover: ${theme.accent_2_hover};`,
+    `  --tint: ${theme.tint};`,
+    `  --page: ${theme.page};`,
+  ];
+  if (theme.heading_font) {
+    vars.push(`  --font-head: '${theme.heading_font.family}', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;`);
+  }
+  lines.push(':root {', ...vars, '}', '');
+  return lines.join('\n');
+}
+
+function renderHeader(header) {
+  if (!header?.enabled) return '';
+  const parts = [];
+  if (header.logo) {
+    const dims = `${header.logo.width ? ` width="${Number(header.logo.width)}"` : ''}${header.logo.height ? ` height="${Number(header.logo.height)}"` : ''}`;
+    const img = `<img src="${esc(header.logo.src)}" alt="${esc(header.logo.alt)}"${dims}>`;
+    parts.push(header.logo.url
+      ? `      <a class="brand" href="${esc(header.logo.url)}">\n        ${img}\n      </a>`
+      : `      <span class="brand">${img}</span>`);
+  }
+  if (header.action) {
+    parts.push(`      <a class="btn btn-contact" href="${esc(header.action.href)}">${esc(header.action.label)}</a>`);
+  }
+  if (!parts.length) return '';
+  return `\n\n  <header class="site-header">\n    <div class="wrap header-row">\n${parts.join('\n')}\n    </div>\n  </header>`;
+}
+
+function renderCta(cta) {
+  if (!cta) return '';
+  const links = [];
+  if (cta.email) links.push(`          <a href="mailto:${esc(cta.email)}">${esc(cta.email)}</a>`);
+  if (cta.phone) links.push(`          <a href="tel:${esc(cta.phone_href || cta.phone)}">${esc(cta.phone)}</a>`);
+  return `      <aside class="cta" aria-label="${esc(cta.aria_label || 'Contact')}">
+        <p><strong>${esc(cta.lead || '')}</strong>${cta.body ? ` ${esc(cta.body)}` : ''}</p>${links.length ? `\n        <p class="cta-links">\n${links.join('\n')}\n        </p>` : ''}
+      </aside>`;
+}
+
+function renderContactSection(contact) {
+  if (!contact) return '';
+  const items = [];
+  if (contact.email) items.push(`          <li><span class="label">Email</span> <a href="mailto:${esc(contact.email)}">${esc(contact.email)}</a></li>`);
+  if (contact.phone) items.push(`          <li><span class="label">Phone</span> <a href="tel:${esc(contact.phone_href || contact.phone)}">${esc(contact.phone)}</a></li>`);
+  if (contact.web_url) items.push(`          <li><span class="label">Web</span> <a href="${esc(contact.web_url)}">${esc(contact.web_label || contact.web_url)}</a></li>`);
+  return `      <section id="contact" class="contact" aria-labelledby="contact-h">
+        <h2 id="contact-h">Contact</h2>${contact.intro ? `\n        <p>${esc(contact.intro)}</p>` : ''}${items.length ? `\n        <ul class="contact-list">\n${items.join('\n')}\n        </ul>` : ''}
+      </section>`;
+}
+
+function renderHtml(config) {
+  const template = readFileSync(path.join(BASE_WEB_DIR, 'template.html'), 'utf8');
+
+  const headLinks = [];
+  if (config.icons?.icon_192) {
+    headLinks.push(`  <link rel="icon" href="${esc(config.icons.icon_192)}" type="image/png">`);
+  }
+  if (config.icons?.apple_touch) {
+    headLinks.push(`  <link rel="apple-touch-icon" href="${esc(config.icons.apple_touch)}">`);
+  }
+  if (config.theme.heading_font?.file) {
+    headLinks.push(`  <link rel="preload" href="${esc(config.theme.heading_font.file)}" as="font" type="font/woff2" crossorigin>`);
+  }
+
+  const tocMeta = {
+    workforce: '        <a href="#workforce">Workforce</a>',
+    history: '        <a href="#history">Unemployment history</a>',
+    region: '        <a href="#region" id="toc-region" hidden>Labor market area</a>',
+    demographics: '        <a href="#demographics">Demographics</a>',
+    schools: '        <a href="#schools">Schools</a>',
+    contact: config.contact ? '        <a href="#contact">Contact</a>' : null,
+  };
+  const tocLinks = config.sections.map((s) => tocMeta[s]).filter(Boolean).join('\n');
+
+  const sectionBlocks = [];
+  let firstDataSection = true;
+  for (const s of config.sections) {
+    if (s === 'workforce') {
+      sectionBlocks.push(`      <section id="workforce" aria-labelledby="workforce-h">
+        <h2 id="workforce-h">Workforce</h2>
+        <div data-render="workforce">${firstDataSection ? '<p class="loading">Loading figures…</p>' : ''}</div>
+      </section>`);
+      firstDataSection = false;
+      if (config.cta) sectionBlocks.push(renderCta(config.cta));
+    } else if (s === 'history') {
+      sectionBlocks.push(`      <section id="history" aria-labelledby="history-h">
+        <h2 id="history-h">Unemployment history</h2>
+        <div data-render="history">${firstDataSection ? '<p class="loading">Loading figures…</p>' : ''}</div>
+      </section>`);
+      firstDataSection = false;
+    } else if (s === 'region') {
+      sectionBlocks.push(`      <section id="region" aria-labelledby="region-h" hidden>
+        <h2 id="region-h">Regional labor market area</h2>
+        <div data-render="region"></div>
+      </section>`);
+    } else if (s === 'demographics') {
+      sectionBlocks.push(`      <section id="demographics" aria-labelledby="demographics-h">
+        <h2 id="demographics-h">Demographics</h2>
+        <div data-render="demographics">${firstDataSection ? '<p class="loading">Loading figures…</p>' : ''}</div>
+      </section>`);
+      firstDataSection = false;
+    } else if (s === 'schools') {
+      sectionBlocks.push(`      <section id="schools" aria-labelledby="schools-h">
+        <h2 id="schools-h">Schools</h2>
+        <div data-render="schools">${firstDataSection ? '<p class="loading">Loading figures…</p>' : ''}</div>
+      </section>`);
+      firstDataSection = false;
+    } else if (s === 'contact' && config.contact) {
+      sectionBlocks.push(renderContactSection(config.contact));
+    }
+  }
+
+  // Sources footer is ALWAYS present and cannot be disabled by config.
+  const sourceItems = [];
+  if (config.sources.bls_laus) {
+    const blsNote = config.page.bls_source_note || 'Figures are not seasonally adjusted.';
+    sourceItems.push(`        <li><a href="https://www.bls.gov/lau/">U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics</a>. ${esc(blsNote)}</li>`);
+  }
+  if (config.sources.census_acs) {
+    sourceItems.push('        <li><a href="https://www.census.gov/programs-surveys/acs">U.S. Census Bureau, American Community Survey 5-Year Estimates</a><span id="acs-vintage"></span>.</li>');
+  }
+  if (config.sources.ccd_schools) {
+    sourceItems.push('        <li><a href="https://nces.ed.gov/ccd/">National Center for Education Statistics, Common Core of Data</a>, accessed through the <a href="https://educationdata.urban.org/">Urban Institute Education Data Portal</a>.</li>');
+  }
+  if (config.sample_notice) {
+    sourceItems.push(`        <li><strong>Sample data:</strong> ${esc(config.sample_notice)}</li>`);
+  }
+
+  const backLink = config.page.back_link
+    ? `\n      <p class="fine"><a href="${esc(config.page.back_link.url)}">${esc(config.page.back_link.label)}</a></p>`
+    : '';
+
+  const sampleBanner = config.sample_notice
+    ? `\n        <p class="sample-banner" role="note">Sample data — ${esc(config.sample_notice)}</p>`
+    : '';
+
+  let noscript = 'This page needs JavaScript to display its figures.';
+  if (config.contact?.email && config.contact?.phone) {
+    noscript += ` Contact <a href="mailto:${esc(config.contact.email)}">${esc(config.contact.email)}</a> or ${esc(config.contact.phone)} for current data.`;
+  } else if (config.contact?.email) {
+    noscript += ` Contact <a href="mailto:${esc(config.contact.email)}">${esc(config.contact.email)}</a> for current data.`;
+  }
+
+  return template
+    .replace('{{TITLE}}', esc(config.page.title))
+    .replace('{{DESCRIPTION}}', esc(config.page.description))
+    .replace('{{THEME_COLOR}}', esc(config.theme.accent))
+    .replace('{{HEAD_LINKS}}', headLinks.length ? `\n${headLinks.join('\n')}` : '')
+    .replace('{{HEADER}}', renderHeader(config.header))
+    .replace('{{SAMPLE_BANNER}}', sampleBanner)
+    .replace('{{HEADING}}', esc(config.page.heading))
+    .replace('{{LEDE}}', esc(config.page.lede))
+    .replace('{{TOC_LINKS}}', tocLinks)
+    .replace('{{SECTIONS}}', sectionBlocks.join('\n\n'))
+    .replace('{{SOURCES_ITEMS}}', sourceItems.join('\n'))
+    .replace('{{BACK_LINK}}', backLink)
+    .replace('{{NOSCRIPT}}', noscript);
+}
+
+function renderManifest(config) {
+  const icons = [];
+  if (config.icons?.icon_192) icons.push({ src: config.icons.icon_192, sizes: '192x192', type: 'image/png', purpose: 'any' });
+  if (config.icons?.icon_512) icons.push({ src: config.icons.icon_512, sizes: '512x512', type: 'image/png', purpose: 'any' });
+  if (config.icons?.maskable_512) icons.push({ src: config.icons.maskable_512, sizes: '512x512', type: 'image/png', purpose: 'maskable' });
+  return `${JSON.stringify({
+    name: config.page.app_name || config.page.heading,
+    short_name: config.page.short_name || config.page.heading,
+    description: config.page.app_description || config.page.description,
+    start_url: './',
+    scope: './',
+    display: 'standalone',
+    background_color: config.theme.page,
+    theme_color: config.theme.accent,
+    icons,
+  }, null, 2)}\n`;
+}
+
+function buildRuntimeConfig(config) {
+  return {
+    id: config.id,
+    counties: config.counties,
+    comparisons: config.comparisons,
+    school_districts: config.school_districts,
+    sections: config.sections,
+    chart_colors: config.theme.chart_colors,
+    csv_prefix: config.csv_prefix || config.id,
+    print_source: config.page.print_source || '',
+  };
+}
+
+export function buildSite({ buildDir, outDir, dataFile = null }) {
+  if (!buildDir) throw new Error('buildSite: buildDir is required');
+  if (!outDir) throw new Error('buildSite: outDir is required');
+
+  // 1. Validate build configuration before touching any output directory.
+  const { buildDir: resolvedBuildDir, config } = loadConfig(buildDir);
+
+  // 2. Validate data/data.json exists and contains non-empty metrics.
+  const resolvedDataFile = dataFile ? path.resolve(dataFile) : path.join(resolvedBuildDir, config.files.data);
+  if (!existsSync(resolvedDataFile)) {
+    throw new Error(`Data file not found: ${resolvedDataFile}`);
+  }
+  let parsedData;
+  try {
+    parsedData = JSON.parse(readFileSync(resolvedDataFile, 'utf8'));
+  } catch (err) {
+    throw new Error(`Invalid JSON in data file (${resolvedDataFile}): ${err.message}`);
+  }
+  if (!parsedData || typeof parsedData !== 'object' || !parsedData.metrics || Object.keys(parsedData.metrics).length === 0) {
+    throw new Error(`Data file contains no metrics: ${resolvedDataFile}`);
+  }
+
+  const resolvedOutDir = path.resolve(outDir);
+  const parentDir = path.dirname(resolvedOutDir);
+  mkdirSync(parentDir, { recursive: true });
+  const stageDir = path.join(parentDir, `.stage-${path.basename(resolvedOutDir)}-${process.pid}-${Date.now()}`);
+
+  try {
+    mkdirSync(path.join(stageDir, 'assets', 'css'), { recursive: true });
+    mkdirSync(path.join(stageDir, 'assets', 'js'), { recursive: true });
+    mkdirSync(path.join(stageDir, 'data'), { recursive: true });
+
+    // Copy build's static assets (logo, fonts, icons) if present.
+    const buildAssetsDir = path.join(resolvedBuildDir, 'assets');
+    if (existsSync(buildAssetsDir) && statSync(buildAssetsDir).isDirectory()) {
+      cpSync(buildAssetsDir, path.join(stageDir, 'assets'), { recursive: true });
+    }
+
+    // Write base web files + generated HTML, theme CSS, manifest, and runtime site-config.
+    writeFileSync(path.join(stageDir, 'index.html'), renderHtml(config));
+    writeFileSync(path.join(stageDir, 'manifest.webmanifest'), renderManifest(config));
+    writeFileSync(path.join(stageDir, 'robots.txt'), readFileSync(path.join(BASE_WEB_DIR, 'robots.txt'), 'utf8'));
+    writeFileSync(path.join(stageDir, 'assets', 'css', 'style.css'), readFileSync(path.join(BASE_WEB_DIR, 'style.css'), 'utf8'));
+    writeFileSync(path.join(stageDir, 'assets', 'css', 'theme.css'), renderThemeCss(config.theme));
+    writeFileSync(path.join(stageDir, 'assets', 'js', 'app.js'), readFileSync(path.join(BASE_WEB_DIR, 'app.js'), 'utf8'));
+    writeFileSync(path.join(stageDir, 'assets', 'site-config.json'), `${JSON.stringify(buildRuntimeConfig(config), null, 2)}\n`);
+
+    // Compute deterministic SW version from all published shell files (including site-config,
+    // theme, HTML, JS, CSS, icons, fonts, and the SW template itself), strictly excluding data.json.
+    const shellFiles = listFilesRecursive(stageDir).filter((rel) => rel !== 'robots.txt' && !rel.startsWith('data/'));
+    const swTemplate = readFileSync(path.join(BASE_WEB_DIR, 'sw.js'), 'utf8');
+    const hash = crypto.createHash('sha256');
+    hash.update('sw-template\0');
+    hash.update(swTemplate);
+    hash.update('\0');
+    hash.update(`project:${config.id}\0legacy:${config.legacy_cache_prefix || ''}\0`);
+    for (const rel of shellFiles) {
+      hash.update(rel);
+      hash.update('\0');
+      hash.update(readFileSync(path.join(stageDir, rel)));
+      hash.update('\0');
+    }
+    const version = `v-${hash.digest('hex').slice(0, 12)}`;
+    const shellList = ['./', ...shellFiles];
+
+    const swOutput = swTemplate
+      .replace("'__SW_VERSION__'", JSON.stringify(version))
+      .replace("'__SW_PROJECT_ID__'", JSON.stringify(config.id))
+      .replace('__SW_LEGACY_PROJECT_ID__', JSON.stringify(config.legacy_cache_prefix || null))
+      .replace('__SW_SHELL__', JSON.stringify(shellList, null, 2));
+    writeFileSync(path.join(stageDir, 'sw.js'), swOutput);
+
+    // Copy data/data.json AFTER hashing so data updates never churn the shell cache version.
+    writeFileSync(path.join(stageDir, 'data', 'data.json'), readFileSync(resolvedDataFile));
+
+    // Swap staged directory into outDir cleanly.
+    rmSync(resolvedOutDir, { recursive: true, force: true });
+    renameSync(stageDir, resolvedOutDir);
+
+    return {
+      outDir: resolvedOutDir,
+      version,
+      shell: shellList,
+      files: listFilesRecursive(resolvedOutDir),
+    };
+  } catch (err) {
+    rmSync(stageDir, { recursive: true, force: true });
+    throw err;
+  }
+}
