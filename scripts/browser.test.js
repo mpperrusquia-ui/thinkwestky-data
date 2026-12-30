@@ -664,6 +664,46 @@ test('C5 (M11): chart end-labels stay inside SVG bounds at 375px, 1280px, and pr
   });
 });
 
+test('R4: chart year labels stay >= 4px apart at 320, 375, 390, and 1280px with first and last year shown and end-labels inside', async () => {
+  await withTestBrowser(makeStaticHandler(), async ({ baseUrl, evalPage, navigate, setViewport }) => {
+    for (const [w, h, mobile] of [[320, 812, true], [375, 812, true], [390, 844, true], [1280, 800, false]]) {
+      await setViewport(w, h, mobile);
+      await navigate(`${baseUrl}/`, 800);
+      const res = await evalPage(`(() => {
+        const svg = document.querySelector('svg.plot');
+        const sr = svg.getBoundingClientRect();
+        const xTicks = [...svg.querySelectorAll('text.tick[text-anchor="middle"]')].map((el) => {
+          const r = el.getBoundingClientRect();
+          return { text: el.textContent.trim(), left: r.left, right: r.right };
+        });
+        const endLabels = [...svg.querySelectorAll('.end-label')].map((el) => {
+          const r = el.getBoundingClientRect();
+          return { text: el.textContent.trim(), right: r.right, svgRight: sr.right, top: r.top, svgTop: sr.top, bottom: r.bottom, svgBottom: sr.bottom };
+        });
+        return {
+          overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
+          xTicks,
+          endLabels,
+        };
+      })()`);
+      assert.equal(res.overflowX, false, `Horizontal overflow at ${w}px`);
+      assert.ok(res.xTicks.length >= 2, `${w}px: expected at least 2 year labels`);
+      assert.equal(res.xTicks[0].text, '2020', `${w}px: first year must be shown`);
+      assert.equal(res.xTicks[res.xTicks.length - 1].text, '2025', `${w}px: last year must be shown`);
+      for (let i = 1; i < res.xTicks.length; i++) {
+        const gap = res.xTicks[i].left - res.xTicks[i - 1].right;
+        assert.ok(gap >= 4, `${w}px: year labels "${res.xTicks[i - 1].text}" and "${res.xTicks[i].text}" gap is ${gap.toFixed(1)}px (< 4px)`);
+      }
+      assert.equal(res.endLabels.length, 4);
+      for (const l of res.endLabels) {
+        assert.ok(l.right <= l.svgRight + 0.5, `${w}px: end-label "${l.text}" overflows right`);
+        assert.ok(l.top >= l.svgTop - 0.5, `${w}px: end-label "${l.text}" overflows top`);
+        assert.ok(l.bottom <= l.svgBottom + 0.5, `${w}px: end-label "${l.text}" overflows bottom`);
+      }
+    }
+  });
+});
+
 test('C6 (L4): one non-numeric metric and invalid generated date do not blank the page', async () => {
   const broken = JSON.parse(FIXTURE_DATA);
   broken.generated = 'not-a-valid-date';

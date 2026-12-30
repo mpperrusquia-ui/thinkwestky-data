@@ -290,7 +290,22 @@
       grid += `<line class="grid${v === 0 ? ' base' : ''}" x1="${pad.l}" x2="${W - pad.r}" y1="${y(v)}" y2="${y(v)}"/>
         <text class="tick" x="${pad.l - 8}" y="${y(v) + 4}" text-anchor="end">${v}%</text>`;
     }
-    const xTicks = years.map((yr, i) => `<text class="tick" x="${x(i)}" y="${H - 10}" text-anchor="middle">${esc(yr)}</text>`).join('');
+    const scale = Math.min(1, avail / W);
+    const stepPx = years.length > 1 ? ((W - pad.l - pad.r) / (years.length - 1)) * scale : W - pad.l - pad.r;
+    const minTickPx = 38;
+    const stride = stepPx >= minTickPx ? 1 : Math.max(2, Math.ceil(minTickPx / Math.max(1, stepPx)));
+    const tickIndices = [];
+    for (let i = 0; i < years.length; i++) {
+      if (i === 0 || i === last) {
+        tickIndices.push(i);
+      } else if (i % stride === 0) {
+        const prevIdx = tickIndices[tickIndices.length - 1];
+        if ((i - prevIdx) * stepPx >= minTickPx && (last - i) * stepPx >= minTickPx) {
+          tickIndices.push(i);
+        }
+      }
+    }
+    const xTicks = tickIndices.map((i) => `<text class="tick" x="${x(i)}" y="${H - 10}" text-anchor="middle">${esc(years[i])}</text>`).join('');
 
     const lines = SERIES.map((s) => {
       const pts = years.map((yr, i) => [x(i), get(s.key, yr)?.value]).filter(([, v]) => typeof v === 'number' && Number.isFinite(v));
