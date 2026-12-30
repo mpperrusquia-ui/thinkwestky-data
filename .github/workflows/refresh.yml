@@ -1,16 +1,17 @@
 name: Refresh data
 
+# Runs on the 5th of each month at 12:00 UTC (6–7 a.m. Central).
+# BLS typically releases the prior county month near the start of the month;
+# the 5th avoids the release-day window.
 on:
   schedule:
-    # 5th of each month, 12:00 UTC. BLS county data for month N lands in early
-    # month N+2, so running more often gains nothing.
     - cron: '0 12 5 * *'
   workflow_dispatch:
 
 permissions: {}
 
 concurrency:
-  group: refresh
+  group: data-refresh
   cancel-in-progress: false
 
 jobs:
@@ -24,16 +25,19 @@ jobs:
       code: ${{ steps.fetch.outputs.code }}
       log_tail: ${{ steps.scrub.outputs.log_tail }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: 24
 
-      - name: Test validation rules
+      # Unit and service worker tests run without Chrome or API keys.
+      - name: Run tests
         run: npm run test:unit
 
-      - name: Fetch data
+      # Fetch and validate all enabled sources.
+      # Exit codes: 0 = all fresh, 1 = hard failure (nothing written), 2 = partial (stale kept).
+      - name: Fetch federal data
         id: fetch
         env:
           BLS_API_KEY: ${{ secrets.BLS_API_KEY }}
@@ -42,42 +46,46 @@ jobs:
           set +e
           node scripts/fetch-data.js 2>&1 | tee refresh.log
           code=${PIPESTATUS[0]}
+          set -e
           echo "code=$code" >> "$GITHUB_OUTPUT"
-          # 0 = fresh, 2 = written with stale sources; both are committed below.
-          [ "$code" = 0 ] || [ "$code" = 2 ]
-
-      - name: Commit data.json if it changed
-        id: commit
-        if: steps.fetch.outcome == 'success'
-        run: |
-          if git diff --quiet -- data/data.json; then
-            echo "No changes to commit."
-            exit 0
+          if [ "$code" -eq 1 ]; then
+            exit 1
           fi
+
+      # Commit and push builds/fulton-hickman/data/data.json (including last_checked updates),
+      # rebasing onto origin/main with retries on push rejection. Never force-pushes; fails cleanly on conflict.
+      - name: Commit updated data
+        id: commit
+        run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/data.json
+          if git diff --quiet builds/fulton-hickman/data/data.json; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git add builds/fulton-hickman/data/data.json
           git commit -m "Refresh data ($(date -u +%Y-%m-%d))"
-          pushed=false
+          pushed=0
           for attempt in 1 2 3; do
             if git push origin HEAD:main; then
-              pushed=true
+              pushed=1
               break
             fi
-            echo "Push rejected (attempt $attempt); rebasing onto origin/main..."
+            echo "Push rejected (attempt $attempt); fetching and rebasing onto origin/main..." >&2
             git fetch origin main
             if ! git rebase origin/main; then
+              git rebase --abort || true
               echo "Rebase conflict (data.json or branch); aborting without force-push." >&2
-              git rebase --abort 2>/dev/null || true
               exit 1
             fi
           done
-          if [ "$pushed" != "true" ]; then
-            echo "Failed to push after 3 attempts." >&2
+          if [ "$pushed" -ne 1 ]; then
+            echo "Failed to push after 3 rebase attempts." >&2
             exit 1
           fi
           echo "changed=true" >> "$GITHUB_OUTPUT"
 
+      # Scrub secrets from refresh.log before exposing a redacted tail to the alert job.
       - name: Scrub refresh log
         id: scrub
         if: always()
@@ -105,7 +113,7 @@ jobs:
             fs.appendFileSync(process.env.GITHUB_OUTPUT, `log_tail<<${delim}\n${tail}\n${delim}\n`);
           '
 
-  # Publish the new data. The commit above uses the workflow's own token,
+  # Build and publish the new data. The commit above uses the workflow's own token,
   # which doesn't trigger pages.yml's push event, so call it directly.
   deploy:
     needs: refresh
