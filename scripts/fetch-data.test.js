@@ -1,8 +1,8 @@
 // Run with: npm test   (no network, no API keys needed)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { buildBlsMetrics, buildCensusMetrics, buildLmaMetrics, buildSchoolMetrics, fetchBls, fetchJson, fetchSchools, indexSeries, lausSeriesId, merge, resolveCensusVars, runRefresh, sanityCheck } from './fetch-data.js';
@@ -751,6 +751,69 @@ test('B2 (M4, N4): refresh.yml uses one separate alert job covering refresh and 
   );
   // Only one issue-reporting step in the entire workflow (no duplicate reports)
   assert.equal((yml.match(/gh issue create/g) || []).length, 1, 'Expected exactly one gh issue create step');
+});
+
+test('R1: alert job script works outside any git repo with GH_REPO set from workflow env', () => {
+  const yml = readFileSync(new URL('../.github/workflows/refresh.yml', import.meta.url), 'utf8');
+  const alertBlock = yml.slice(yml.indexOf('\n  alert:'));
+  const envStart = alertBlock.indexOf('\n        env:\n');
+  const runStart = alertBlock.indexOf('\n        run: |\n');
+  assert.ok(envStart > 0 && runStart > envStart, 'Expected env and run blocks in alert step');
+
+  // Parse env mappings directly from the workflow step (substituting GitHub expressions)
+  const exprValues = {
+    '${{ github.token }}': 'SYNTHETIC_GH_TOKEN',
+    '${{ github.repository }}': 'mpperrusquia-ui/thinkwestky-data',
+    '${{ needs.refresh.result }}': 'failure',
+    '${{ needs.deploy.result }}': 'skipped',
+    '${{ needs.refresh.outputs.code }}': '1',
+    '${{ needs.refresh.outputs.log_tail }}': 'FAILED bls: timeout',
+    '${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}': 'https://github.com/mpperrusquia-ui/thinkwestky-data/actions/runs/999',
+  };
+  const stepEnv = {};
+  for (const line of alertBlock.slice(envStart + '\n        env:\n'.length, runStart).split('\n')) {
+    const m = /^\s{10}([A-Z0-9_]+):\s*(.+)$/.exec(line);
+    if (!m) continue;
+    stepEnv[m[1]] = exprValues[m[2].trim()] ?? m[2].trim();
+  }
+  const script = alertBlock.slice(runStart + '\n        run: |\n'.length).replace(/^          /gm, '');
+
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'twky-r1-nogit-'));
+  try {
+    // Stand-in gh that enforces real gh behavior: fails outside a git repo unless GH_REPO is set
+    const binDir = path.join(dir, 'bin');
+    const callsFile = path.join(dir, 'gh-calls.log');
+    mkdirSync(binDir);
+    const fakeGh = path.join(binDir, 'gh');
+    writeFileSync(fakeGh, `#!/usr/bin/env bash
+set -euo pipefail
+if [ -z "\${GH_REPO:-}" ] && ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  echo "not a git repository (or any of the parent directories): .git" >&2
+  exit 1
+fi
+printf '%s | repo=%s\\n' "$*" "\${GH_REPO:-}" >> "${callsFile}"
+if [ "$1" = "issue" ] && [ "$2" = "list" ]; then
+  echo ""
+fi
+`, { mode: 0o755 });
+
+    const runDir = path.join(dir, 'work');
+    mkdirSync(runDir);
+    const res = spawnSync('bash', ['-euo', 'pipefail', '-c', script], {
+      cwd: runDir,
+      encoding: 'utf8',
+      env: {
+        PATH: `${binDir}:${process.env.PATH}`,
+        ...stepEnv,
+      },
+    });
+    assert.equal(res.status, 0, `alert script failed outside a git repo:\nstderr: ${res.stderr}\nstdout: ${res.stdout}`);
+    const calls = readFileSync(callsFile, 'utf8');
+    assert.match(calls, /issue list .* \| repo=mpperrusquia-ui\/thinkwestky-data/);
+    assert.match(calls, /issue create --title Data refresh failed --label refresh-failure --body-file body\.md \| repo=mpperrusquia-ui\/thinkwestky-data/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('B3 (last_checked): writes last_checked on every completed run (exit 0 or 2) while keeping generated unchanged when metrics do not change', async () => {

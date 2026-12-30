@@ -131,6 +131,7 @@ jobs:
       - name: Report failure in a GitHub issue
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           REFRESH_RESULT: ${{ needs.refresh.result }}
           DEPLOY_RESULT: ${{ needs.deploy.result }}
           FETCH_CODE: ${{ needs.refresh.outputs.code }}
