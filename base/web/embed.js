@@ -41,8 +41,18 @@
   }
   const expectedOrigin = embedBase.origin;
 
-  const frames = [];
+  const ownedFrames = new WeakSet();
+  const lastHeights = new WeakMap();
   let listening = false;
+
+  function findOwnedIframe(sourceWindow) {
+    const iframes = document.querySelectorAll('[data-county-data-mounted="1"] > iframe');
+    for (let i = 0; i < iframes.length; i++) {
+      const f = iframes[i];
+      if (ownedFrames.has(f) && f.contentWindow === sourceWindow) return f;
+    }
+    return null;
+  }
 
   function onMessage(e) {
     if (e.origin !== expectedOrigin) return;
@@ -51,38 +61,27 @@
     if (!d || typeof d !== 'object' || Array.isArray(d)) return;
     if (d.type !== 'county-data-resize' && d.type !== 'county-data-scroll') return;
 
-    let entry = null;
-    for (let i = frames.length - 1; i >= 0; i--) {
-      const f = frames[i];
-      if (!f.iframe.isConnected) {
-        frames.splice(i, 1);
-        continue;
-      }
-      if (f.iframe.contentWindow === e.source) {
-        entry = f;
-        break;
-      }
-    }
-    if (!entry) return;
+    const iframe = findOwnedIframe(e.source);
+    if (!iframe) return;
 
     if (d.type === 'county-data-resize') {
       const h = d.height;
       if (typeof h !== 'number' || !Number.isFinite(h)) return;
       if (h < MIN_HEIGHT || h > MAX_HEIGHT) return;
       const px = Math.ceil(h);
-      if (px === entry.lastHeight) return;
-      entry.lastHeight = px;
-      entry.iframe.style.setProperty('height', `${px}px`, 'important');
+      if (px === lastHeights.get(iframe) && iframe.style.height === `${px}px`) return;
+      lastHeights.set(iframe, px);
+      iframe.style.setProperty('height', `${px}px`, 'important');
       return;
     }
 
     if (d.type === 'county-data-scroll') {
-      if (document.activeElement !== entry.iframe) return;
+      if (document.activeElement !== iframe) return;
       if (navigator.userActivation && !navigator.userActivation.isActive) return;
       const top = d.top;
-      const maxTop = Math.max(entry.iframe.clientHeight, entry.iframe.offsetHeight);
+      const maxTop = Math.max(iframe.clientHeight, iframe.offsetHeight);
       if (typeof top !== 'number' || !Number.isFinite(top) || top < 0 || top > maxTop) return;
-      const rect = entry.iframe.getBoundingClientRect();
+      const rect = iframe.getBoundingClientRect();
       const targetY = Math.max(0, Math.round(window.scrollY + rect.top + top));
       window.scrollTo({ top: targetY, behavior: 'auto' });
     }
@@ -137,7 +136,8 @@
 
     el.textContent = '';
     el.appendChild(iframe);
-    frames.push({ iframe, lastHeight: 260 });
+    ownedFrames.add(iframe);
+    lastHeights.set(iframe, 260);
     ensureListener();
   }
 

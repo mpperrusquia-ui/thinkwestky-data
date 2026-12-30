@@ -1908,3 +1908,46 @@ test('E3: hostile partner styles (max-height, !important height/padding, positio
     });
   });
 });
+
+test('E4: an embed removed from the DOM while another resizes still resizes properly after being returned', async () => {
+  await withTestBrowser(makeStaticHandler(), async ({ baseUrl: edpUrl, cdp, sessionId, evalPage, navigate, setViewport, exceptions, consoleErrors }) => {
+    await withPartnerSite((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body style="margin:0;">
+        <div id="w" data-county-data="thinkwestky" data-section="workforce"></div>
+        <div id="h" data-county-data="thinkwestky" data-section="history"></div>
+        <script src="${edpUrl}/embed/v1/embed.js" async></script>
+      </body></html>`);
+    }, async (partnerUrl) => {
+      await setViewport(1280, 900, false);
+      await navigate(`${partnerUrl}/`, 1100);
+      await waitForIframeHeights(evalPage, 2);
+
+      const wHeight1280 = await evalPage(`parseInt(document.querySelector('#w iframe').style.height, 10)`);
+      const hHeight1280 = await evalPage(`parseInt(document.querySelector('#h iframe').style.height, 10)`);
+
+      // Remove #w from DOM, then narrow viewport so #h sends a resize message while #w is detached
+      await evalPage(`(() => { window.__detached = document.getElementById('w'); window.__detached.remove(); })()`);
+      await setViewport(375, 812, false);
+      await sleep(700);
+
+      // Re-attach #w into the narrower 375px page -> must grow from ~888px to ~1344px with no inner scrollbar
+      await evalPage(`document.body.appendChild(window.__detached)`);
+      await sleep(1200);
+
+      const wHeight375 = await evalPage(`parseInt(document.querySelector('#w iframe').style.height, 10)`);
+      const wInner = await evalInCrossSiteFrame(cdp, sessionId, (u) => u.includes('section=workforce'), `({
+        scrollH: document.documentElement.scrollHeight,
+        clientH: document.documentElement.clientHeight,
+      })`);
+      assert.ok(wHeight375 > wHeight1280 + 200, `Returned workforce embed did not grow: ${wHeight375}px (was ${wHeight1280}px, needs ${wInner.scrollH}px)`);
+      assert.ok(wInner.scrollH <= wInner.clientH + 2, `Returned workforce embed has inner scrollbar (${wInner.scrollH} > ${wInner.clientH})`);
+
+      // Also verify #h shrank cleanly at 375px while #w was detached
+      const hHeight375 = await evalPage(`parseInt(document.querySelector('#h iframe').style.height, 10)`);
+      assert.notEqual(hHeight375, hHeight1280, `History embed should have updated while #w was detached (${hHeight1280} -> ${hHeight375})`);
+      assert.deepEqual(exceptions, []);
+      assert.deepEqual(consoleErrors, []);
+    });
+  });
+});
