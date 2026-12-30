@@ -1,7 +1,7 @@
 // Run with: npm test   (no network, no API keys needed)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
@@ -1684,5 +1684,70 @@ test('S4: validateConfig rejects shared/reserved keys, unknown settings at every
     const errs = validateConfig(cfg);
     assert.ok(errs.length > 0, `S4 (${label}): expected validation failure, got none`);
     assert.ok(errs.some((e) => pattern.test(e)), `S4 (${label}): expected ${pattern}, got ${JSON.stringify(errs)}`);
+  }
+});
+
+test('S6: buildSite refuses unsafe or foreign non-empty output folders and leaves them untouched, while allowing repeat builds', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'twky-s6-'));
+  try {
+    // Throwaway project layout inside os.tmpdir() — never touches any real project folder.
+    const projDir = path.join(dir, 'fake-project');
+    const sampleCopy = path.join(projDir, 'builds', 'sample');
+    mkdirSync(path.join(projDir, 'base'), { recursive: true });
+    mkdirSync(path.join(projDir, '.git'), { recursive: true });
+    mkdirSync(path.join(projDir, 'builds'), { recursive: true });
+    cpSync(path.join(ROOT, 'builds', 'sample'), sampleCopy, { recursive: true });
+    writeFileSync(path.join(projDir, 'keep.txt'), 'do-not-delete');
+    writeFileSync(path.join(projDir, 'base', 'sentinel.txt'), 'base-intact');
+    writeFileSync(path.join(projDir, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+
+    // 1. Existing non-empty folder containing an unrelated file -> MUST refuse and leave file intact.
+    const foreignDir = path.join(dir, 'foreign-out');
+    mkdirSync(foreignDir, { recursive: true });
+    const keepFile = path.join(foreignDir, 'keep.txt');
+    writeFileSync(keepFile, 'unrelated-user-file');
+    assert.throws(
+      () => buildSite({ buildDir: sampleCopy, outDir: foreignDir }),
+      /refusing|not created by buildSite|unsafe/i,
+      'Must refuse non-empty folder not created by buildSite',
+    );
+    assert.equal(readFileSync(keepFile, 'utf8'), 'unrelated-user-file', 'Unrelated file must remain untouched');
+
+    // 2. Folder containing the build (throwaway project root, builds/, build dir itself, or inside build dir) -> MUST refuse.
+    for (const unsafeOut of [projDir, path.join(projDir, 'builds'), sampleCopy, path.join(sampleCopy, 'nested-out')]) {
+      assert.throws(
+        () => buildSite({ buildDir: sampleCopy, outDir: unsafeOut }),
+        /refusing|unsafe|build/i,
+        `Must refuse unsafe output folder ${unsafeOut}`,
+      );
+    }
+    assert.equal(readFileSync(path.join(projDir, 'keep.txt'), 'utf8'), 'do-not-delete');
+    assert.equal(readFileSync(path.join(projDir, 'base', 'sentinel.txt'), 'utf8'), 'base-intact');
+    assert.equal(existsSync(path.join(sampleCopy, 'config.json')), true);
+
+    // 3. Normal first build + repeat build into a throwaway _site folder -> MUST succeed.
+    const siteOut = path.join(projDir, '_site');
+    const first = buildSite({ buildDir: sampleCopy, outDir: siteOut });
+    assert.ok(first.files.includes('index.html'));
+    const second = buildSite({ buildDir: sampleCopy, outDir: siteOut });
+    assert.equal(second.version, first.version, 'Repeat build into builder-created folder must succeed');
+
+    // 4. Empty existing throwaway folder -> MUST succeed.
+    const emptyOut = path.join(dir, 'empty-out');
+    mkdirSync(emptyOut);
+    const third = buildSite({ buildDir: sampleCopy, outDir: emptyOut });
+    assert.ok(third.files.includes('index.html'));
+
+    // 5. Foreign file dropped into a previously built output folder -> MUST refuse and preserve it.
+    const dropped = path.join(siteOut, 'user-notes.txt');
+    writeFileSync(dropped, 'important-notes');
+    assert.throws(
+      () => buildSite({ buildDir: sampleCopy, outDir: siteOut }),
+      /refusing|unrecognized|not created by buildSite/i,
+      'Must refuse when an unrecognized file was added to output folder',
+    );
+    assert.equal(readFileSync(dropped, 'utf8'), 'important-notes', 'Foreign file added to _site must remain untouched');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

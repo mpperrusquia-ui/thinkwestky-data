@@ -4,14 +4,18 @@
 
 import crypto from 'node:crypto';
 import {
-  cpSync, existsSync, mkdirSync, readdirSync, readFileSync,
-  renameSync, rmSync, statSync, writeFileSync,
+  cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync,
+  realpathSync, renameSync, rmSync, statSync, writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config.js';
 
-const BASE_WEB_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'web');
+const BASE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const BASE_WEB_DIR = path.join(BASE_DIR, 'web');
+const REPO_ROOT = path.resolve(BASE_DIR, '..');
+const BUILDS_DIR = path.join(REPO_ROOT, 'builds');
+const BUILD_MARKER = '.county-data-site';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -20,6 +24,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
 function listFilesRecursive(rootDir, currentDir = rootDir) {
   const out = [];
   for (const entry of readdirSync(currentDir, { withFileTypes: true })) {
+    if (currentDir === rootDir && entry.name === BUILD_MARKER) continue;
     const full = path.join(currentDir, entry.name);
     if (entry.isDirectory()) {
       out.push(...listFilesRecursive(rootDir, full));
@@ -28,6 +33,111 @@ function listFilesRecursive(rootDir, currentDir = rootDir) {
     }
   }
   return out.sort();
+}
+
+function canonicalPath(targetPath) {
+  const resolved = path.resolve(targetPath);
+  const tail = [];
+  let cursor = resolved;
+  while (!existsSync(cursor)) {
+    const parent = path.dirname(cursor);
+    if (parent === cursor) break;
+    tail.unshift(path.basename(cursor));
+    cursor = parent;
+  }
+  const base = existsSync(cursor) ? realpathSync(cursor) : cursor;
+  return tail.length ? path.join(base, ...tail) : base;
+}
+
+function isSameOrAncestor(ancestor, target) {
+  if (ancestor === target) return true;
+  const prefix = ancestor.endsWith(path.sep) ? ancestor : `${ancestor}${path.sep}`;
+  return target.startsWith(prefix);
+}
+
+function checkExistingOutputContents(outDir, expectedFiles) {
+  const expectedSet = new Set(expectedFiles);
+  const expectedDirs = new Set();
+  for (const rel of expectedFiles) {
+    let d = path.posix.dirname(rel);
+    while (d && d !== '.') {
+      expectedDirs.add(d);
+      d = path.posix.dirname(d);
+    }
+  }
+  const walk = (currentDir) => {
+    for (const entry of readdirSync(currentDir, { withFileTypes: true })) {
+      if (currentDir === outDir && entry.name === BUILD_MARKER) continue;
+      const full = path.join(currentDir, entry.name);
+      const rel = path.relative(outDir, full).split(path.sep).join('/');
+      const st = lstatSync(full);
+      if (st.isSymbolicLink()) {
+        throw new Error(`Refusing to delete symlink "${rel}" in output directory: ${outDir}`);
+      }
+      if (st.isDirectory()) {
+        if (!expectedDirs.has(rel)) {
+          throw new Error(`Refusing to delete unrecognized directory "${rel}" not created by buildSite: ${outDir}`);
+        }
+        walk(full);
+      } else if (!expectedSet.has(rel)) {
+        throw new Error(`Refusing to delete unrecognized file "${rel}" not created by buildSite: ${outDir}`);
+      }
+    }
+  };
+  walk(outDir);
+}
+
+function assertSafeOutDir(resolvedOutDir, resolvedBuildDir) {
+  const realOut = canonicalPath(resolvedOutDir);
+  const realRepo = canonicalPath(REPO_ROOT);
+  const realBase = canonicalPath(BASE_DIR);
+  const realBuilds = canonicalPath(BUILDS_DIR);
+  const realBuild = canonicalPath(resolvedBuildDir);
+
+  if (realOut === path.parse(realOut).root) {
+    throw new Error(`Refusing unsafe output directory (filesystem root): ${resolvedOutDir}`);
+  }
+  if (isSameOrAncestor(realOut, realRepo)) {
+    throw new Error(`Refusing unsafe output directory (is or contains project root): ${resolvedOutDir}`);
+  }
+  if (isSameOrAncestor(realOut, realBase) || isSameOrAncestor(realBase, realOut)) {
+    throw new Error(`Refusing unsafe output directory (overlaps the base directory): ${resolvedOutDir}`);
+  }
+  if (isSameOrAncestor(realOut, realBuilds) || isSameOrAncestor(realBuilds, realOut)) {
+    throw new Error(`Refusing unsafe output directory (overlaps the builds directory): ${resolvedOutDir}`);
+  }
+  if (isSameOrAncestor(realOut, realBuild) || isSameOrAncestor(realBuild, realOut)) {
+    throw new Error(`Refusing unsafe output directory (overlaps the build directory): ${resolvedOutDir}`);
+  }
+
+  if (!existsSync(resolvedOutDir)) return;
+
+  const st = lstatSync(resolvedOutDir);
+  if (st.isSymbolicLink() || !st.isDirectory()) {
+    throw new Error(`Refusing unsafe output path (not a directory): ${resolvedOutDir}`);
+  }
+
+  const entries = readdirSync(resolvedOutDir);
+  if (entries.length === 0) return;
+
+  if (entries.includes('.git')) {
+    throw new Error(`Refusing unsafe output directory (contains .git): ${resolvedOutDir}`);
+  }
+
+  const markerPath = path.join(resolvedOutDir, BUILD_MARKER);
+  if (!existsSync(markerPath) || !lstatSync(markerPath).isFile()) {
+    throw new Error(`Refusing to overwrite non-empty output directory not created by buildSite: ${resolvedOutDir}`);
+  }
+  let manifest;
+  try {
+    manifest = JSON.parse(readFileSync(markerPath, 'utf8'));
+  } catch {
+    throw new Error(`Refusing to overwrite non-empty output directory with invalid builder marker: ${resolvedOutDir}`);
+  }
+  if (!manifest || manifest.generator !== 'county-data-site' || !Array.isArray(manifest.files)) {
+    throw new Error(`Refusing to overwrite non-empty output directory not created by buildSite: ${resolvedOutDir}`);
+  }
+  checkExistingOutputContents(resolvedOutDir, manifest.files);
 }
 
 function renderThemeCss(theme) {
@@ -247,8 +357,12 @@ export function buildSite({ buildDir, outDir, dataFile = null }) {
   if (!buildDir) throw new Error('buildSite: buildDir is required');
   if (!outDir) throw new Error('buildSite: outDir is required');
 
+  const resolvedOutDir = path.resolve(outDir);
+  assertSafeOutDir(resolvedOutDir, path.resolve(buildDir));
+
   // 1. Validate build configuration before touching any output directory.
   const { buildDir: resolvedBuildDir, config } = loadConfig(buildDir);
+  assertSafeOutDir(resolvedOutDir, resolvedBuildDir);
 
   // 2. Validate data/data.json exists and contains non-empty metrics.
   const resolvedDataFile = dataFile ? path.resolve(dataFile) : path.join(resolvedBuildDir, config.files.data);
@@ -265,7 +379,6 @@ export function buildSite({ buildDir, outDir, dataFile = null }) {
     throw new Error(`Data file contains no metrics: ${resolvedDataFile}`);
   }
 
-  const resolvedOutDir = path.resolve(outDir);
   const parentDir = path.dirname(resolvedOutDir);
   mkdirSync(parentDir, { recursive: true });
   const stageDir = path.join(parentDir, `.stage-${path.basename(resolvedOutDir)}-${process.pid}-${Date.now()}`);
@@ -322,6 +435,13 @@ export function buildSite({ buildDir, outDir, dataFile = null }) {
 
     // Copy data/data.json AFTER hashing so data updates never churn the shell cache version.
     writeFileSync(path.join(stageDir, 'data', 'data.json'), readFileSync(resolvedDataFile));
+
+    // Record builder ownership marker + manifest so repeat builds know every file they created (S6).
+    const publishedFiles = listFilesRecursive(stageDir);
+    writeFileSync(
+      path.join(stageDir, BUILD_MARKER),
+      `${JSON.stringify({ generator: 'county-data-site', files: publishedFiles }, null, 2)}\n`,
+    );
 
     // Swap staged directory into outDir cleanly.
     rmSync(resolvedOutDir, { recursive: true, force: true });
