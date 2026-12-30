@@ -559,9 +559,9 @@
   }
 
   let lastSentHeight = 0;
-  let heightRaf = 0;
+  let heightTimer = 0;
   function reportHeight() {
-    heightRaf = 0;
+    heightTimer = 0;
     if (!IS_EMBED || !window.parent || window.parent === window) return;
     const box = document.getElementById('embed-root') || document.body;
     if (!box) return;
@@ -571,8 +571,10 @@
     window.parent.postMessage({ type: 'county-data-resize', height: h }, '*');
   }
   function scheduleHeightReport() {
-    if (!IS_EMBED || heightRaf) return;
-    heightRaf = requestAnimationFrame(reportHeight);
+    if (!IS_EMBED || heightTimer) return;
+    // Use setTimeout instead of requestAnimationFrame so below-the-fold cross-origin
+    // iframes still measure and report their height before being scrolled into view.
+    heightTimer = setTimeout(reportHeight, 0);
   }
 
   let configReady = null;

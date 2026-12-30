@@ -96,7 +96,7 @@
     const iframe = document.createElement('iframe');
     iframe.src = url.href;
     iframe.title = sectionLabel ? `${DEFAULT_TITLE} — ${sectionLabel}` : DEFAULT_TITLE;
-    // Set styles via CSSOM (not setAttribute('style', ...)) so strict host CSP style-src 'self' works.
+    // Set styles via CSSOM so strict host CSP style-src 'self' works without unsafe-inline.
     iframe.style.display = 'block';
     iframe.style.width = '100%';
     iframe.style.maxWidth = '100%';

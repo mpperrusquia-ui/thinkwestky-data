@@ -236,7 +236,7 @@ function makeStaticHandler({
       res.end(reply.body);
       return;
     }
-    const rel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
+    const rel = urlPath.endsWith('/') ? `${urlPath.replace(/^\/+/, '')}index.html` : urlPath.replace(/^\/+/, '');
     if (overrideFile) {
       const custom = overrideFile(rel, req);
       if (custom) {
@@ -1093,4 +1093,569 @@ test('3A sample & config-only browser: plain unbranded sample build renders clea
   } finally {
     fs.rmSync(customDir, { recursive: true, force: true });
   }
+});
+
+// ---------------------------------------------------------------- Stage 3B embed browser tests
+
+async function withHostServer(handler, fn) {
+  const hostServer = http.createServer(handler);
+  await new Promise((r) => hostServer.listen(0, '127.0.0.1', r));
+  const { port } = hostServer.address();
+  const hostUrl = `http://127.0.0.1:${port}`;
+  try {
+    return await fn(hostUrl);
+  } finally {
+    hostServer.close();
+  }
+}
+
+async function getChildFrames(cdp, sessionId) {
+  const { frameTree } = await cdp.send('Page.getFrameTree', {}, sessionId);
+  return (frameTree.childFrames || []).map((c) => c.frame);
+}
+
+async function evalInFrame(cdp, sessionId, frameId, expression) {
+  const { executionContextId } = await cdp.send('Page.createIsolatedWorld', { frameId, worldName: 'embed-test' }, sessionId);
+  const res = await cdp.send('Runtime.evaluate', { contextId: executionContextId, expression, awaitPromise: true, returnByValue: true }, sessionId);
+  if (res.exceptionDetails) {
+    throw new Error(res.exceptionDetails.exception?.description || res.exceptionDetails.text);
+  }
+  return res.result.value;
+}
+
+async function waitForIframeHeights(evalPage, expectedCount, timeoutMs = 6000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const heights = await evalPage(`[...document.querySelectorAll('iframe')].map((f) => parseInt(f.style.height || '0', 10))`);
+    if (heights.length === expectedCount && heights.every((h) => h > 0 && h !== 260)) return heights;
+    await sleep(120);
+  }
+  return evalPage(`[...document.querySelectorAll('iframe')].map((f) => parseInt(f.style.height || '0', 10))`);
+}
+
+test('3B widths, narrow column, hostile host CSS, zero globals, EDP & sample builds', async () => {
+  await withTestBrowser(makeStaticHandler(), async ({ baseUrl: appUrl, cdp, sessionId, evalPage, navigate, setViewport, exceptions, consoleErrors }) => {
+    await withHostServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      const narrow = req.url.includes('narrow=1');
+      res.end(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>
+        * { all: unset; }
+        head, style, script, meta { display: none; }
+        body { display: block; background: #000; color: #fff; font-size: 96px; font-family: Georgia, serif; }
+        .col { display: block; width: ${narrow ? '340px' : '100%'}; }
+      </style><script>window.__beforeKeys = Object.keys(window).slice();</script></head>
+      <body>
+        <div class="col"><div id="slot" data-county-data data-section="workforce"></div></div>
+        <script src="${appUrl}/embed/v1/embed.js" async></script>
+      </body></html>`);
+    }, async (hostUrl) => {
+      // Check widths 320, 375, 768, 1280 px
+      for (const [w, h, mobile] of [[320, 812, true], [375, 812, true], [768, 900, false], [1280, 800, false]]) {
+        await setViewport(w, h, mobile);
+        await navigate(`${hostUrl}/`, 900);
+        await waitForIframeHeights(evalPage, 1);
+        const hostState = await evalPage(`(() => {
+          const added = Object.keys(window).filter((k) => !window.__beforeKeys.includes(k) && k !== '__beforeKeys' && !/^\\d+$/.test(k));
+          const f = document.querySelector('#slot iframe');
+          const r = f.getBoundingClientRect();
+          return {
+            addedGlobals: added,
+            title: f.title,
+            width: Math.round(r.width),
+            clientHeight: f.clientHeight,
+            styleHeight: parseInt(f.style.height, 10),
+          };
+        })()`);
+        assert.deepEqual(hostState.addedGlobals, [], `embed.js must add zero globals, added: ${hostState.addedGlobals}`);
+        assert.equal(hostState.title, 'Fulton & Hickman County Data — Workforce');
+        assert.ok(hostState.width >= w - 4 && hostState.width <= w, `Expected full width at ${w}px, got ${hostState.width}`);
+        assert.ok(hostState.styleHeight > 300, `Expected auto-sized height at ${w}px, got ${hostState.styleHeight}`);
+
+        const frames = await getChildFrames(cdp, sessionId);
+        const inner = await evalInFrame(cdp, sessionId, frames[0].id, `(() => ({
+          scrollH: document.documentElement.scrollHeight,
+          clientH: document.documentElement.clientHeight,
+          scrollW: document.documentElement.scrollWidth,
+          innerW: window.innerWidth,
+          bodyBg: getComputedStyle(document.body).backgroundColor,
+          bodyFontSize: getComputedStyle(document.body).fontSize,
+          h1Color: getComputedStyle(document.querySelector('h1')).color,
+          h1Font: getComputedStyle(document.querySelector('h1')).fontFamily,
+          hasHeader: Boolean(document.querySelector('.site-header')),
+          hasLogo: Boolean(document.querySelector('.brand img')),
+          hasContact: Boolean(document.getElementById('contact')),
+          hasCta: Boolean(document.querySelector('.cta')),
+          lf: document.querySelector('#t-workforce tbody tr:first-child td:first-of-type')?.textContent?.trim(),
+        }))()`);
+        assert.ok(inner.scrollH <= inner.clientH + 2, `Inner scrollbar at ${w}px: scrollH=${inner.scrollH} > clientH=${inner.clientH}`);
+        assert.ok(inner.scrollW <= inner.innerW + 2, `Horizontal overflow at ${w}px: ${inner.scrollW} > ${inner.innerW}`);
+        assert.equal(inner.bodyBg, 'rgb(247, 247, 248)', 'Host dark background must not leak into embed');
+        assert.equal(inner.bodyFontSize, '16px', 'Host 96px font must not leak into embed');
+        assert.equal(inner.h1Color, 'rgb(26, 66, 138)', 'Embed must use EDP accent #1a428a');
+        assert.match(inner.h1Font, /Montserrat/, 'Embed must use EDP Montserrat font');
+        assert.equal(inner.hasHeader, false, 'EDP embed must hide header by default');
+        assert.equal(inner.hasLogo, false, 'EDP embed must hide logo by default');
+        assert.equal(inner.hasContact, false, 'EDP embed must hide contact by default');
+        assert.equal(inner.hasCta, false, 'EDP embed must hide CTA by default');
+        assert.equal(inner.lf, '2,554');
+      }
+
+      // Narrow 340px column on a wide 1280px page
+      await setViewport(1280, 800, false);
+      await navigate(`${hostUrl}/?narrow=1`, 900);
+      await waitForIframeHeights(evalPage, 1);
+      const narrowW = await evalPage(`Math.round(document.querySelector('#slot iframe').getBoundingClientRect().width)`);
+      assert.ok(narrowW >= 336 && narrowW <= 344, `Expected narrow column width ~340px, got ${narrowW}`);
+      const frames = await getChildFrames(cdp, sessionId);
+      const narrowInner = await evalInFrame(cdp, sessionId, frames[0].id, `({
+        scrollH: document.documentElement.scrollHeight,
+        clientH: document.documentElement.clientHeight,
+        scrollW: document.documentElement.scrollWidth,
+        innerW: window.innerWidth,
+      })`);
+      assert.ok(narrowInner.scrollH <= narrowInner.clientH + 2, `Inner scrollbar in narrow column: ${JSON.stringify(narrowInner)}`);
+      assert.ok(narrowInner.scrollW <= narrowInner.innerW + 2, `Horizontal overflow in narrow column: ${JSON.stringify(narrowInner)}`);
+      assert.deepEqual(exceptions, []);
+      assert.deepEqual(consoleErrors, []);
+    });
+  });
+
+  // Sample build embedded cross-origin
+  const sampleData = fs.readFileSync(path.join(BUILT_SAMPLE_DIR, 'data/data.json'), 'utf8');
+  await withTestBrowser(
+    makeStaticHandler({ siteDir: BUILT_SAMPLE_DIR, getData: () => ({ body: sampleData }) }),
+    async ({ baseUrl: sampleUrl, cdp, sessionId, evalPage, navigate, exceptions, consoleErrors }) => {
+      await withHostServer((req, res) => {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(`<!doctype html><html><body><div data-county-data></div><script src="${sampleUrl}/embed/v1/embed.js" async></script></body></html>`);
+      }, async (hostUrl) => {
+        await navigate(`${hostUrl}/`, 900);
+        await waitForIframeHeights(evalPage, 1);
+        const title = await evalPage(`document.querySelector('iframe').title`);
+        assert.equal(title, 'Sample County Data');
+        const frames = await getChildFrames(cdp, sessionId);
+        const inner = await evalInFrame(cdp, sessionId, frames[0].id, `({
+          sampleBanner: document.querySelector('.sample-banner')?.textContent?.trim() || '',
+          h1Color: getComputedStyle(document.querySelector('h1')).color,
+          h1Font: getComputedStyle(document.querySelector('h1')).fontFamily,
+          hasHeader: Boolean(document.querySelector('.site-header')),
+          hasContact: Boolean(document.getElementById('contact')),
+          scrollH: document.documentElement.scrollHeight,
+          clientH: document.documentElement.clientHeight,
+        })`);
+        assert.match(inner.sampleBanner, /Sample data/);
+        assert.equal(inner.h1Color, 'rgb(44, 74, 107)');
+        assert.ok(!/montserrat/i.test(inner.h1Font));
+        assert.equal(inner.hasHeader, false);
+        assert.equal(inner.hasContact, false);
+        assert.ok(inner.scrollH <= inner.clientH + 2);
+        assert.deepEqual(exceptions, []);
+        assert.deepEqual(consoleErrors, []);
+      });
+    },
+  );
+});
+
+test('3B sections, unknown section, link targets, multiple embeds, duplicate script, and dynamic insertion', async () => {
+  await withTestBrowser(makeStaticHandler(), async ({ baseUrl: appUrl, cdp, sessionId, evalPage, navigate, exceptions, consoleErrors }) => {
+    await withHostServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      const u = new URL(req.url, 'http://127.0.0.1');
+      const mode = u.searchParams.get('mode') || 'multi';
+      if (mode === 'single') {
+        const sec = u.searchParams.get('section') || '';
+        res.end(`<!doctype html><html><body><div id="slot" data-county-data${sec ? ` data-section="${sec.replace(/"/g, '&quot;')}"` : ''}></div><script src="${appUrl}/embed/v1/embed.js" async></script></body></html>`);
+      } else {
+        // Same section twice + schools + script tag pasted TWICE
+        res.end(`<!doctype html><html><body>
+          <div id="w1" data-county-data data-section="workforce"></div>
+          <div id="w2" data-county-data data-section="workforce"></div>
+          <div id="s1" data-county-data data-section="schools"></div>
+          <script src="${appUrl}/embed/v1/embed.js" async></script>
+          <script src="${appUrl}/embed/v1/embed.js" async></script>
+        </body></html>`);
+      }
+    }, async (hostUrl) => {
+      // 1. Each section alone
+      for (const sec of ['workforce', 'history', 'demographics', 'schools']) {
+        await navigate(`${hostUrl}/?mode=single&section=${sec}`, 900);
+        await waitForIframeHeights(evalPage, 1);
+        const frames = await getChildFrames(cdp, sessionId);
+        const st = await evalInFrame(cdp, sessionId, frames[0].id, `({
+          visibleSections: [...document.querySelectorAll('main section[id]')].filter((s) => !s.hidden).map((s) => s.id),
+          tocHidden: document.getElementById('embed-toc')?.hidden === true,
+          asofCount: document.querySelectorAll('#${sec} .asof').length,
+          footerSources: document.querySelectorAll('.site-footer .sources li').length,
+          extLinksSafe: [...document.querySelectorAll('a[href^="https://"]')].every((a) => a.target === '_blank' && a.rel.includes('noopener')),
+          scrollH: document.documentElement.scrollHeight,
+          clientH: document.documentElement.clientHeight,
+        })`);
+        assert.deepEqual(st.visibleSections, [sec], `Expected only ${sec} visible`);
+        assert.equal(st.tocHidden, true, 'TOC should be hidden for single-section embed');
+        assert.equal(st.asofCount, 1, `${sec} must show inline source credit and period`);
+        assert.ok(st.footerSources >= 3, 'Sources footer must always show for single section');
+        assert.equal(st.extLinksSafe, true, 'All external links must open in new tab safely');
+        assert.ok(st.scrollH <= st.clientH + 2, `Inner scrollbar for ${sec}: ${st.scrollH} > ${st.clientH}`);
+      }
+
+      // 2. All sections (no data-section) + internal TOC links stay in embed
+      await navigate(`${hostUrl}/?mode=single`, 900);
+      await waitForIframeHeights(evalPage, 1);
+      let frames = await getChildFrames(cdp, sessionId);
+      const allSt = await evalInFrame(cdp, sessionId, frames[0].id, `({
+        visibleSections: [...document.querySelectorAll('main section[id]')].filter((s) => !s.hidden).map((s) => s.id),
+        tocHidden: document.getElementById('embed-toc')?.hidden,
+        internalTargets: [...document.querySelectorAll('a[href^="#"]')].map((a) => a.target),
+        externalSafe: [...document.querySelectorAll('a[href^="https://"]')].every((a) => a.target === '_blank' && a.rel.includes('noopener')),
+        scrollH: document.documentElement.scrollHeight,
+        clientH: document.documentElement.clientHeight,
+      })`);
+      assert.deepEqual(allSt.visibleSections, ['workforce', 'history', 'demographics', 'schools']);
+      assert.equal(allSt.tocHidden, false, 'TOC should show for all-sections embed');
+      assert.ok(allSt.internalTargets.every((t) => t === ''), 'Internal #anchor links must stay inside embed');
+      assert.equal(allSt.externalSafe, true);
+      assert.ok(allSt.scrollH <= allSt.clientH + 2);
+
+      // 3. Unknown section + hostile section string
+      await navigate(`${hostUrl}/?mode=single&section=${encodeURIComponent('<img src=x onerror="window.__xss=1">')}`, 800);
+      await waitForIframeHeights(evalPage, 1);
+      frames = await getChildFrames(cdp, sessionId);
+      const unk = await evalInFrame(cdp, sessionId, frames[0].id, `({
+        msg: document.getElementById('embed-error')?.textContent?.trim() || '',
+        xss: window.__xss || null,
+        footerSources: document.querySelectorAll('.site-footer .sources li').length,
+      })`);
+      assert.match(unk.msg, /not available/i);
+      assert.match(unk.msg, /workforce, history, demographics, schools/);
+      assert.equal(unk.xss, null, 'Hostile section param must never execute script');
+      assert.ok(unk.footerSources >= 3);
+
+      // 4. Multiple embeds (same section twice + schools) with script pasted TWICE + dynamic snippet after load
+      await navigate(`${hostUrl}/?mode=multi`, 1000);
+      const heights = await waitForIframeHeights(evalPage, 3);
+      assert.equal(heights.length, 3, 'Duplicate script tag must not create duplicate iframes');
+      assert.equal(heights[0], heights[1], 'Two identical workforce embeds must resize to matching heights');
+      assert.notEqual(heights[0], heights[2], 'Workforce and schools embeds should size independently');
+
+      // Dynamically insert a 4th snippet after page load
+      await evalPage(`(() => {
+        const d = document.createElement('div');
+        d.id = 'dyn';
+        d.setAttribute('data-county-data', '');
+        d.setAttribute('data-section', 'demographics');
+        document.body.appendChild(d);
+      })()`);
+      const afterDyn = await waitForIframeHeights(evalPage, 4);
+      assert.equal(afterDyn.length, 4, 'Dynamically added snippet after load must mount automatically');
+      assert.ok(afterDyn[3] > 300, `Dynamic demographics embed should auto-size, got ${afterDyn[3]}`);
+      assert.deepEqual(exceptions, []);
+      assert.deepEqual(consoleErrors, []);
+    });
+  });
+});
+
+test('3B resize, rotation, data change, zero resize loops, and strict postMessage security', async () => {
+  let currentData = FIXTURE_DATA;
+  await withTestBrowser(
+    makeStaticHandler({ getData: () => ({ body: currentData }) }),
+    async ({ baseUrl: appUrl, cdp, sessionId, evalPage, navigate, setViewport, exceptions, consoleErrors }) => {
+      await withHostServer((req, res) => {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>
+          <script>
+            window.__msgs = [];
+            window.addEventListener('message', (e) => {
+              window.__msgs.push({ origin: e.origin, keys: e.data && typeof e.data === 'object' ? Object.keys(e.data).sort() : null, data: e.data });
+            });
+          </script>
+          <div id="e1" data-county-data data-section="workforce"></div>
+          <div id="e2" data-county-data data-section="schools"></div>
+          <iframe id="evil" srcdoc="<script>window.parent.postMessage({type:'county-data-resize',height:8888},'*');</script>"></iframe>
+          <script src="${appUrl}/embed/v1/embed.js" async></script>
+        </body></html>`);
+      }, async (hostUrl) => {
+        await setViewport(1280, 800, false);
+        await navigate(`${hostUrl}/`, 1000);
+        await waitForIframeHeights(evalPage, 3);
+
+        const h1280 = await evalPage(`parseInt(document.querySelector('#e1 iframe').style.height, 10)`);
+        // Resize to narrow portrait phone (375x812) -> 2-column cards stack so height MUST GROW
+        await setViewport(375, 812, true);
+        await sleep(800);
+        const h375 = await evalPage(`parseInt(document.querySelector('#e1 iframe').style.height, 10)`);
+        assert.ok(h375 > h1280 + 80, `Expected workforce embed height to grow from 1280px (${h1280}) to 375px (${h375})`);
+
+        // Rotate to landscape phone (812x375) -> cards go back to 2 columns so height MUST SHRINK
+        await setViewport(812, 375, true);
+        await sleep(800);
+        const h812 = await evalPage(`parseInt(document.querySelector('#e1 iframe').style.height, 10)`);
+        assert.ok(h812 < h375 - 80, `Expected workforce embed height to shrink on rotation from 375px (${h375}) to 812px (${h812})`);
+
+        // Resize loop check: 0 extra resize messages over 1s after settling
+        const msgCountBefore = await evalPage(`window.__msgs.filter((m) => m.origin === '${appUrl}').length`);
+        await sleep(1000);
+        const msgCountAfter = await evalPage(`window.__msgs.filter((m) => m.origin === '${appUrl}').length`);
+        assert.equal(msgCountAfter, msgCountBefore, `Detected resize loop: ${msgCountAfter - msgCountBefore} extra messages`);
+
+        // Embed sends ONLY { type: 'county-data-resize', height } — nothing else
+        const embedMsgs = await evalPage(`window.__msgs.filter((m) => m.origin === '${appUrl}')`);
+        assert.ok(embedMsgs.length >= 2);
+        for (const m of embedMsgs) {
+          assert.deepEqual(m.keys, ['height', 'type'], `Embed sent unexpected fields: ${JSON.stringify(m)}`);
+          assert.equal(m.data.type, 'county-data-resize');
+          assert.equal(typeof m.data.height, 'number');
+        }
+
+        // Security: spoofed messages from host, evil iframe, sibling same-origin frame, and bad heights are ALL ignored
+        const h1Before = await evalPage(`parseInt(document.querySelector('#e1 iframe').style.height, 10)`);
+        await evalPage(`window.postMessage({ type: 'county-data-resize', height: 9999 }, '*')`);
+        const frames = await getChildFrames(cdp, sessionId);
+        const f1 = frames.find((f) => f.url.includes('section=workforce'));
+        const f2 = frames.find((f) => f.url.includes('section=schools'));
+        assert.ok(f1 && f2);
+        await evalInFrame(cdp, sessionId, f1.id, `(() => {
+          for (const bad of [-50, 0, 10, NaN, Infinity, '900', 99999, null]) {
+            window.parent.postMessage({ type: 'county-data-resize', height: bad }, '*');
+          }
+          window.parent.postMessage(null, '*');
+          window.parent.postMessage([], '*');
+          window.parent.postMessage({ type: 'other', height: 900 }, '*');
+        })()`);
+        await evalInFrame(cdp, sessionId, f2.id, `window.parent.postMessage({ type: 'county-data-resize', height: 777 }, '*')`);
+        await sleep(250);
+        const h1AfterSpoof = await evalPage(`parseInt(document.querySelector('#e1 iframe').style.height, 10)`);
+        const h2AfterLegit = await evalPage(`parseInt(document.querySelector('#e2 iframe').style.height, 10)`);
+        assert.equal(h1AfterSpoof, h1Before, 'Spoofed/bad/sibling messages must never resize frame 1');
+        assert.equal(h2AfterLegit, 777, 'Legit frame 2 height message only affects frame 2');
+
+        // Data change: switch to >45-day-old data so 45-day notice appears -> height grows
+        const oldData = JSON.parse(FIXTURE_DATA);
+        oldData.generated = '2026-10-01T12:00:00Z';
+        oldData.last_checked = '2026-10-01T12:00:00Z';
+        oldData.metrics['fulton.labor_force'].stale = true;
+        currentData = JSON.stringify(oldData);
+        await navigate(`${hostUrl}/`, 1000);
+        await waitForIframeHeights(evalPage, 3);
+        const hOldData = await evalPage(`parseInt(document.querySelector('#e1 iframe').style.height, 10)`);
+        assert.ok(hOldData > h812 + 30, `Expected height to grow when 45-day notice appears (${hOldData} vs ${h812})`);
+        assert.deepEqual(exceptions, []);
+        assert.deepEqual(consoleErrors, []);
+      });
+    },
+  );
+});
+
+test('3B host CSP (allowing tool and blocking scripts), plain iframe fallback, and keyboard accessibility', async () => {
+  await withTestBrowser(makeStaticHandler(), async ({ baseUrl: appUrl, cdp, sessionId, evalPage, navigate, exceptions, consoleErrors }) => {
+    await withHostServer((req, res) => {
+      if (req.url === '/csp-allow') {
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Security-Policy': `default-src 'none'; script-src ${appUrl}; frame-src ${appUrl}; style-src 'self'`,
+        });
+        res.end(`<!doctype html><html><body>
+          <button id="before" type="button">Before</button>
+          <div id="slot" data-county-data data-section="workforce"></div>
+          <button id="after" type="button">After</button>
+          <script src="${appUrl}/embed/v1/embed.js" async></script>
+        </body></html>`);
+      } else {
+        // Host blocks all scripts; website uses plain fixed-height iframe snippet
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Security-Policy': `default-src 'none'; script-src 'none'; frame-src ${appUrl}; style-src 'unsafe-inline'`,
+        });
+        res.end(`<!doctype html><html><body>
+          <iframe id="plain" src="${appUrl}/embed/v1/?section=workforce" title="Fulton & Hickman County Data — Workforce" width="100%" height="220" style="border:0;"></iframe>
+        </body></html>`);
+      }
+    }, async (hostUrl) => {
+      // 1. Strict host CSP allowing tool (without unsafe-inline!) + keyboard traversal
+      await navigate(`${hostUrl}/csp-allow`, 1000);
+      await waitForIframeHeights(evalPage, 1);
+      const h = await evalPage(`parseInt(document.querySelector('#slot iframe').style.height, 10)`);
+      assert.ok(h > 350, `Expected embed to auto-size under strict host CSP, got ${h}`);
+      assert.deepEqual(consoleErrors, [], `Strict host CSP produced errors: ${consoleErrors.join('; ')}`);
+
+      // Keyboard focus: focus #before, press Tab until #after is focused (never traps focus inside iframe)
+      await evalPage(`document.getElementById('before').focus()`);
+      let reachedAfter = false;
+      for (let step = 0; step < 30; step++) {
+        await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 }, sessionId);
+        await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 }, sessionId);
+        await sleep(30);
+        const activeId = await evalPage(`document.activeElement?.id || ''`);
+        if (activeId === 'after') { reachedAfter = true; break; }
+      }
+      assert.equal(reachedAfter, true, 'Tab navigation must pass through embed iframe to #after without trapping focus');
+
+      // 2. Host blocks all scripts -> plain fixed-height iframe renders and scrolls
+      await navigate(`${hostUrl}/csp-noscript`, 900);
+      const frames = await getChildFrames(cdp, sessionId);
+      assert.equal(frames.length, 1);
+      const plain = await evalInFrame(cdp, sessionId, frames[0].id, `({
+        lf: document.querySelector('#t-workforce tbody tr:first-child td:first-of-type')?.textContent?.trim(),
+        scrollH: document.documentElement.scrollHeight,
+        clientH: document.documentElement.clientHeight,
+        sources: document.querySelectorAll('.site-footer .sources li').length,
+      })`);
+      assert.equal(plain.lf, '2,554', 'Plain iframe must render figures when host blocks scripts');
+      assert.ok(plain.scrollH > plain.clientH, 'Plain fixed-height iframe must allow scrolling when taller than height');
+      assert.ok(plain.sources >= 3);
+      assert.deepEqual(exceptions, []);
+    });
+  });
+});
+
+test('3B stale data, 45-day notice, failed data, hostile data, and embed offline after one visit', async () => {
+  let mode = 'stale';
+  let offline = false;
+  const staleData = JSON.parse(FIXTURE_DATA);
+  staleData.generated = '2026-10-01T12:00:00Z';
+  staleData.last_checked = '2026-10-01T12:00:00Z';
+  staleData.metrics['fulton.labor_force'].stale = true;
+  staleData.metrics['fulton.labor_force'].source = 'Test <img src=x onerror="window.__xss=1"> BLS';
+  staleData.metrics['fulton.labor_force'].source_url = 'javascript:alert(1)';
+
+  await withTestBrowser(
+    makeStaticHandler({
+      isOffline: () => offline,
+      getData: () => {
+        if (mode === 'fail') return { status: 500, body: 'error', contentType: 'text/plain' };
+        if (mode === 'missing') return { status: 200, body: '{"metrics":{}}' };
+        return { body: JSON.stringify(staleData) };
+      },
+    }),
+    async ({ baseUrl: appUrl, cdp, sessionId, evalPage, navigate, exceptions }) => {
+      await withHostServer((req, res) => {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(`<!doctype html><html><body><div data-county-data data-section="workforce"></div><script src="${appUrl}/embed/v1/embed.js" async></script></body></html>`);
+      }, async (hostUrl) => {
+        // 1. First-visit failed data request (HTTP 500) -> fallback message, not blank
+        mode = 'fail';
+        await navigate(`${hostUrl}/`, 900);
+        let frames = await getChildFrames(cdp, sessionId);
+        const failText = await evalInFrame(cdp, sessionId, frames[0].id, `document.querySelector('#workforce')?.textContent || ''`);
+        assert.match(failText, /not available yet/i);
+
+        // 2. First-visit missing/empty metrics ({}) -> fallback message, not blank
+        mode = 'missing';
+        await navigate(`${hostUrl}/`, 900);
+        frames = await getChildFrames(cdp, sessionId);
+        const emptyText = await evalInFrame(cdp, sessionId, frames[0].id, `document.querySelector('#workforce')?.textContent || ''`);
+        assert.match(emptyText, /not available yet/i);
+
+        // 3. Stale + >45 days + hostile text in data
+        mode = 'stale';
+        await navigate(`${hostUrl}/`, 1000);
+        await waitForIframeHeights(evalPage, 1);
+        frames = await getChildFrames(cdp, sessionId);
+        const st = await evalInFrame(cdp, sessionId, frames[0].id, `({
+          noticeVisible: !document.getElementById('stale-notice').hidden,
+          noticeText: document.getElementById('stale-notice').textContent,
+          staleTags: document.querySelectorAll('#workforce .stale-tag').length,
+          asofText: document.querySelector('#workforce .asof')?.textContent || '',
+          hasJsLink: [...document.querySelectorAll('a')].some((a) => /^javascript:/i.test(a.getAttribute('href') || '')),
+          xss: window.__xss || null,
+        })`);
+        assert.equal(st.noticeVisible, true, '45-day notice must show inside single-section embed');
+        assert.match(st.noticeText, /more than 45 days ago/i);
+        assert.ok(st.staleTags >= 1, 'Not updated tag must show in embed');
+        assert.ok(st.asofText.includes('Test <img src=x onerror="window.__xss=1"> BLS'));
+        assert.equal(st.hasJsLink, false, 'Non-https source_url must be blocked in embed');
+        assert.equal(st.xss, null);
+
+        // 4. Subsequent HTTP 500 after good data was cached keeps last good figures via SW
+        mode = 'fail';
+        await navigate(`${hostUrl}/`, 900);
+        frames = await getChildFrames(cdp, sessionId);
+        const keptLf = await evalInFrame(cdp, sessionId, frames[0].id, `document.querySelector('#t-workforce tbody tr:first-child td:first-of-type')?.textContent?.trim()`);
+        assert.equal(keptLf, '2,554 Not updated', 'SW must preserve last good figures on subsequent 500 error');
+      });
+
+      // 4. Direct embed visit then offline -> works offline via SW
+      mode = 'stale';
+      await navigate(`${appUrl}/embed/v1/?section=workforce`, 1000);
+      assert.equal(await evalPage(`document.querySelector('#t-workforce tbody tr:first-child td:first-of-type')?.textContent?.trim()`), '2,554 Not updated');
+      offline = true;
+      await navigate(`${appUrl}/embed/v1/?section=workforce`, 800);
+      assert.equal(await evalPage(`document.querySelector('#t-workforce tbody tr:first-child td:first-of-type')?.textContent?.trim()`), '2,554 Not updated');
+      assert.deepEqual(exceptions, []);
+    },
+  );
+});
+
+test('3B main-page upgrade: returning visitor from live bcde6be upgrades cleanly and opens offline', async () => {
+  // Exact Stage 3A (bcde6be) SW version hash (v-b67dccb1b408) without embed/v1/ in SHELL
+  const live3aSw = `
+    const VERSION = 'v-b67dccb1b408';
+    const PROJECT_ID = 'thinkwestky';
+    const SCOPE_PATH = new URL(self.registration.scope).pathname.replace(/^\\/|\\/$/g, '');
+    const SCOPE_KEY = SCOPE_PATH ? encodeURIComponent(SCOPE_PATH).replace(/:/g, '_') : 'root';
+    const SHELL_CACHE = PROJECT_ID + '::' + SCOPE_KEY + '::shell::' + VERSION;
+    const DATA_CACHE = PROJECT_ID + '::' + SCOPE_KEY + '::data';
+    const scoped = (p) => new URL(p, self.registration.scope).href;
+    const DATA_URL = scoped('data/data.json');
+    self.addEventListener('install', (e) => {
+      e.waitUntil(Promise.all([
+        caches.open(SHELL_CACHE).then((c) => c.addAll(['./', 'index.html', 'assets/css/style.css', 'assets/css/theme.css', 'assets/js/app.js', 'assets/site-config.json'].map((p) => new Request(scoped(p), { cache: 'reload' })))),
+        caches.open(DATA_CACHE).then((c) => fetch(DATA_URL, { cache: 'no-cache' }).then((r) => r.ok && c.put(DATA_URL, r))),
+      ]).then(() => self.skipWaiting()));
+    });
+    self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+    self.addEventListener('fetch', (e) => {
+      const u = new URL(e.request.url);
+      if (u.origin !== self.location.origin) return;
+      if (u.href.split('?')[0] === DATA_URL) {
+        e.respondWith(caches.open(DATA_CACHE).then((c) => c.match(DATA_URL).then((hit) => hit || fetch(e.request))));
+        return;
+      }
+      e.respondWith(caches.open(SHELL_CACHE).then((c) => c.match(e.request, { ignoreSearch: true }).then((hit) => hit || fetch(e.request))));
+    });
+  `;
+  const v1Data = FIXTURE_DATA;
+  const v2Data = makeV2Data();
+  let stage = '3a';
+  let offline = false;
+
+  const handler = makeStaticHandler({
+    isOffline: () => offline,
+    getData: () => ({ body: stage === '3a' ? v1Data : v2Data }),
+    headersFor: (rel) => (rel === 'sw.js' ? { 'Cache-Control': 'no-cache' } : { 'Cache-Control': 'public, max-age=600' }),
+    overrideFile: (rel) => (stage === '3a' && rel === 'sw.js' ? { body: live3aSw } : null),
+  });
+
+  await withTestBrowser(handler, async ({ baseUrl, evalPage, navigate, exceptions, consoleErrors }) => {
+    await navigate(`${baseUrl}/`, 1000);
+    const beforeKeys = await evalPage(`caches.keys()`);
+    assert.ok(beforeKeys.includes('thinkwestky::root::shell::v-b67dccb1b408'), `Expected live 3A shell cache: ${beforeKeys}`);
+
+    stage = '3b';
+    await navigate(`${baseUrl}/`, 800);
+    await evalPage(`(async () => {
+      const deadline = Date.now() + 6000;
+      while (Date.now() < deadline) {
+        const keys = await caches.keys();
+        if (keys.includes('thinkwestky::root::shell::${EDP_BUILD_INFO.version}') && !keys.includes('thinkwestky::root::shell::v-b67dccb1b408')) return;
+        await new Promise((r) => setTimeout(r, 150));
+      }
+    })()`);
+    await navigate(`${baseUrl}/`, 800);
+    const after = await evalPage(`(async () => ({
+      keys: await caches.keys(),
+      lf: document.querySelector('#t-workforce tbody tr:first-child td:first-of-type')?.textContent?.trim(),
+    }))()`);
+    assert.ok(after.keys.includes(`thinkwestky::root::shell::${EDP_BUILD_INFO.version}`));
+    assert.ok(!after.keys.includes('thinkwestky::root::shell::v-b67dccb1b408'));
+    assert.equal(after.lf, '2,777');
+
+    // Go offline and verify both main page and embed work offline
+    offline = true;
+    await navigate(`${baseUrl}/`, 800);
+    assert.equal(await evalPage(`document.querySelector('#t-workforce tbody tr:first-child td:first-of-type')?.textContent?.trim()`), '2,777');
+    await navigate(`${baseUrl}/embed/v1/?section=schools`, 800);
+    assert.ok((await evalPage(`document.querySelector('#schools')?.textContent || ''`)).includes('Fulton County'));
+    assert.deepEqual(exceptions, []);
+    assert.deepEqual(consoleErrors, []);
+  });
 });

@@ -701,3 +701,106 @@ test("S5: buildSite preserves literal $&, $', $$, and {{SECTIONS}} in page wordi
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('3B embed build: embed/v1/ reuses base renderer/styles, keeps strict CSP, hides chrome by default, and supports config opt-in', () => {
+  assert.ok(edpBuild.files.includes('embed/v1/index.html'), 'EDP build missing embed/v1/index.html');
+  assert.ok(edpBuild.files.includes('embed/v1/embed.js'), 'EDP build missing embed/v1/embed.js');
+  assert.ok(sampleBuild.files.includes('embed/v1/index.html'), 'Sample build missing embed/v1/index.html');
+  assert.ok(sampleBuild.files.includes('embed/v1/embed.js'), 'Sample build missing embed/v1/embed.js');
+
+  const mainHtml = readFileSync(path.join(BUILT_EDP_DIR, 'index.html'), 'utf8');
+  const embedHtml = readFileSync(path.join(BUILT_EDP_DIR, 'embed/v1/index.html'), 'utf8');
+  const embedJs = readFileSync(path.join(BUILT_EDP_DIR, 'embed/v1/embed.js'), 'utf8');
+
+  // Strict CSP matches main page exactly, with no unsafe-inline and no frame-ancestors
+  const mainCsp = mainHtml.match(/http-equiv="Content-Security-Policy"\s+content="([^"]+)"/i)?.[1];
+  const embedCsp = embedHtml.match(/http-equiv="Content-Security-Policy"\s+content="([^"]+)"/i)?.[1];
+  assert.ok(mainCsp && embedCsp, 'Both main and embed HTML must define CSP');
+  assert.equal(embedCsp, mainCsp, 'Embed CSP must be just as strict as main page CSP');
+  assert.doesNotMatch(embedCsp, /unsafe-inline|frame-ancestors/i);
+
+  // Reuses existing CSS/JS/data without copying them under embed/v1/
+  assert.match(embedHtml, /href="\.\.\/\.\.\/assets\/css\/style\.css"/);
+  assert.match(embedHtml, /href="\.\.\/\.\.\/assets\/css\/theme\.css"/);
+  assert.match(embedHtml, /src="\.\.\/\.\.\/assets\/js\/app\.js"/);
+  assert.ok(!edpBuild.files.some((f) => f.startsWith('embed/v1/') && !['embed/v1/index.html', 'embed/v1/embed.js'].includes(f)));
+
+  // EDP embed hides header, logo, contact, and CTA by default, while keeping sources & font
+  assert.doesNotMatch(embedHtml, /<header class="site-header">/);
+  assert.doesNotMatch(embedHtml, /logo\.svg/);
+  assert.doesNotMatch(embedHtml, /id="contact"/);
+  assert.doesNotMatch(embedHtml, /class="cta"/);
+  assert.match(embedHtml, /<h2>Sources<\/h2>/);
+  assert.match(embedHtml, /href="https:\/\/www\.bls\.gov\/lau\/"\s+target="_blank"\s+rel="noopener noreferrer"/);
+  assert.match(embedHtml, /href="\.\.\/\.\.\/assets\/fonts\/montserrat-latin-wght\.woff2"/);
+  assert.match(embedHtml, /id="stale-notice"/);
+
+  // embed.js uses CSSOM styles (CSP-safe) and no global assignments
+  assert.doesNotMatch(embedJs, /setAttribute\(\s*['"]style['"]/);
+  assert.doesNotMatch(embedJs, /\bwindow\.\w+\s*=/);
+  assert.match(embedJs, /Fulton & Hickman County Data/);
+
+  // Config-only opt-in: embed: { header: true, contact: true } turns on header/logo and contact + preserves $&/$$ in heading
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'twky-embed-optin-'));
+  try {
+    const bCopy = path.join(dir, 'build');
+    cpSync(EDP_BUILD_DIR, bCopy, { recursive: true });
+    const cfgPath = path.join(bCopy, 'config.json');
+    const cfg = JSON.parse(readFileSync(cfgPath, 'utf8'));
+    cfg.embed = { header: true, contact: true };
+    cfg.page.heading = "Data $& $' $$ Heading";
+    writeFileSync(cfgPath, JSON.stringify(cfg, null, 2));
+    const out = path.join(dir, 'out');
+    buildSite({ buildDir: bCopy, outDir: out, dataFile: FIXTURE_DATA });
+
+    const optHtml = readFileSync(path.join(out, 'embed/v1/index.html'), 'utf8');
+    const optJs = readFileSync(path.join(out, 'embed/v1/embed.js'), 'utf8');
+    assert.match(optHtml, /<header class="site-header">/);
+    assert.match(optHtml, /src="\.\.\/\.\.\/assets\/logo\.svg"/);
+    assert.match(optHtml, /id="contact"/);
+    assert.match(optHtml, /href="https:\/\/thinkwestky\.org\/"\s+target="_blank"\s+rel="noopener noreferrer"/);
+    assert.ok(optJs.includes(JSON.stringify("Data $& $' $$ Heading")), 'embed.js must preserve literal $&, $\', $$');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('3B embed offline SW: sw.js caches embed/v1/, serves ?section= offline, and keeps main page offline copy intact', async () => {
+  const scope = 'https://example.org/thinkwestky-data/';
+  const v1 = JSON.stringify({ generated: '2026-12-05T19:54:44Z', metrics: { 'fulton.labor_force': { value: 2554 } } });
+  let online = true;
+  const sw = createSwHarness({
+    scope,
+    fetchImpl: async (req) => {
+      if (!online) throw new Error('offline');
+      if (req.url.endsWith('data/data.json')) return new Response(v1, { status: 200 });
+      if (req.url.endsWith('/embed/v1/') || req.url.endsWith('/embed/v1/index.html')) {
+        return new Response('<html data-embed="1">embed-shell</html>', { status: 200 });
+      }
+      return new Response('<html>main-shell</html>', { status: 200 });
+    },
+  });
+
+  await sw.dispatchLifecycle('install');
+  await sw.dispatchLifecycle('activate');
+
+  const urls = sw.fetchCalls.map((c) => c.url);
+  assert.ok(urls.includes(`${scope}embed/v1/`), 'SW install must precache embed/v1/');
+  assert.ok(urls.includes(`${scope}embed/v1/embed.js`), 'SW install must precache embed/v1/embed.js');
+
+  online = false;
+  // Query-string embed navigation works offline via ignoreSearch and returns embed shell (not main shell)
+  const embedHit = await sw.dispatchFetch(`${scope}embed/v1/?section=workforce`, { mode: 'navigate' });
+  assert.equal(embedHit.response.status, 200);
+  assert.match(embedHit.bodyText, /data-embed="1"/);
+
+  // Unknown subpath under embed/v1/ falls back to embed/v1/, not main index.html
+  const embedFallback = await sw.dispatchFetch(`${scope}embed/v1/unknown`, { mode: 'navigate' });
+  assert.match(embedFallback.bodyText, /data-embed="1"/);
+
+  // Main page and data.json remain completely intact offline
+  const mainHit = await sw.dispatchFetch(`${scope}`, { mode: 'navigate' });
+  assert.match(mainHit.bodyText, /main-shell/);
+  const dataHit = await sw.dispatchFetch(`${scope}data/data.json`);
+  assert.equal(JSON.parse(dataHit.bodyText).metrics['fulton.labor_force'].value, 2554);
+});
