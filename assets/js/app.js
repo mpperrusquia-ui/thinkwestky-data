@@ -19,6 +19,7 @@
     { key: 'us', name: 'U.S.', color: '#c27c0e', dash: '6 4' },
   ];
   const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const STALE_CHECK_MS = 45 * 24 * 60 * 60 * 1000;
 
   let data = { metrics: {} };
   let hasLoaded = false;
@@ -363,6 +364,21 @@
     if (data.generated) {
       const d = new Date(data.generated);
       updated.textContent = `Data last refreshed ${d.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' })}.`;
+    }
+    const notice = document.getElementById('stale-notice');
+    if (notice) {
+      const checkedRaw = data.last_checked || data.generated;
+      const checkedDate = checkedRaw ? new Date(checkedRaw) : null;
+      const isOld = checkedDate && !Number.isNaN(checkedDate.getTime())
+        && (Date.now() - checkedDate.getTime()) > STALE_CHECK_MS;
+      if (isOld) {
+        const label = checkedDate.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
+        notice.textContent = `These figures were last checked on ${label} (more than 45 days ago). If you are online, the monthly update may have missed a run; if you are viewing a saved copy offline, reconnect to check for newer figures.`;
+        notice.hidden = false;
+      } else {
+        notice.textContent = '';
+        notice.hidden = true;
+      }
     }
     const acs = M('fulton.population');
     document.getElementById('acs-vintage').textContent = acs ? `, ${fmtPeriod(acs.period)}` : '';

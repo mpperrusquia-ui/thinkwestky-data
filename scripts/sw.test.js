@@ -344,3 +344,10 @@ test('L2: install fetches all SHELL files with cache: reload and includes all ap
     assert.equal(call.cache, 'reload', `Expected cache: 'reload' for ${call.url}, got ${call.cache}`);
   }
 });
+
+test('B4 (45-day notice): index.html includes stale-notice element and app.js checks last_checked || generated', () => {
+  const html = readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const js = readFileSync(path.join(ROOT, 'assets/js/app.js'), 'utf8');
+  assert.match(html, /id="stale-notice"/);
+  assert.match(js, /last_checked\s*\|\|\s*data\.generated/);
+});

@@ -94,7 +94,7 @@ class CDP {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function withTestBrowser(handler, fn) {
+async function withTestBrowser(handler, fn, { nowIso = '2026-12-30T12:00:00Z' } = {}) {
   const chromeBin = findChrome();
   const server = http.createServer(handler);
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -133,6 +133,12 @@ async function withTestBrowser(handler, fn) {
     await cdp.send('Page.enable', {}, sessionId);
     await cdp.send('Runtime.enable', {}, sessionId);
     await cdp.send('Network.enable', {}, sessionId);
+    if (nowIso) {
+      const fixedMs = Date.parse(nowIso);
+      await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+        source: `Date.now = () => ${fixedMs};`,
+      }, sessionId);
+    }
 
     const exceptions = [];
     const consoleErrors = [];
@@ -463,4 +469,35 @@ test('L2: service worker update bypasses HTTP max-age=600 cache and saves update
     await navigate(`${baseUrl}/`, 800);
     assert.equal(await evalPage(`window.__APP_BUILD`), 'v2');
   });
+});
+
+test('B4 (45-day notice): shows notice when last_checked (or fallback generated) is over 45 days old', async () => {
+  const baseObj = JSON.parse(FIXTURE_DATA);
+  let payload = JSON.stringify(baseObj);
+
+  // 44 days after Dec 5, 2026 -> Jan 18, 2027: notice stays hidden
+  await withTestBrowser(makeStaticHandler({ getData: () => ({ body: payload }) }), async ({ baseUrl, evalPage, navigate }) => {
+    await navigate(`${baseUrl}/`, 800);
+    const hidden44 = await evalPage(`document.getElementById('stale-notice')?.hidden`);
+    assert.equal(hidden44, true, 'Notice should stay hidden at 44 days');
+  }, { nowIso: '2027-01-18T12:00:00Z' });
+
+  // 46 days after Dec 5, 2026 (no last_checked, falls back to generated) -> Jan 20, 2027: notice shows
+  await withTestBrowser(makeStaticHandler({ getData: () => ({ body: payload }) }), async ({ baseUrl, evalPage, navigate }) => {
+    await navigate(`${baseUrl}/`, 800);
+    const state = await evalPage(`({
+      hidden: document.getElementById('stale-notice')?.hidden,
+      text: document.getElementById('stale-notice')?.textContent?.trim(),
+    })`);
+    assert.equal(state.hidden, false, 'Notice should show after 45 days when last_checked is missing');
+    assert.match(state.text, /December 5, 2026/);
+    assert.match(state.text, /offline/i);
+  }, { nowIso: '2027-01-20T20:00:00Z' });
+
+  // Recent last_checked (5 days old) keeps notice hidden even if generated is 60 days old
+  payload = JSON.stringify({ ...baseObj, last_checked: '2027-02-01T12:00:00Z' });
+  await withTestBrowser(makeStaticHandler({ getData: () => ({ body: payload }) }), async ({ baseUrl, evalPage, navigate }) => {
+    await navigate(`${baseUrl}/`, 800);
+    assert.equal(await evalPage(`document.getElementById('stale-notice')?.hidden`), true);
+  }, { nowIso: '2027-02-06T12:00:00Z' });
 });
