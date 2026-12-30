@@ -422,7 +422,8 @@
       if (!res.ok) throw new Error(res.status);
       const next = await res.json();
       if (!next || typeof next !== 'object' || Array.isArray(next)
-        || !next.metrics || typeof next.metrics !== 'object' || Array.isArray(next.metrics)) {
+        || !next.metrics || typeof next.metrics !== 'object' || Array.isArray(next.metrics)
+        || Object.keys(next.metrics).length === 0) {
         throw new Error('Invalid data payload');
       }
       data = next;

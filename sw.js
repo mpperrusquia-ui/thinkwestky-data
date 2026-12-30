@@ -1,7 +1,7 @@
 // Service worker: cache-first for the app shell, stale-while-revalidate for
 // data.json. Bump VERSION whenever a shell file (HTML, CSS, JS, icons) changes,
 // or returning visitors will keep the old copy.
-const VERSION = 'v2';
+const VERSION = 'v3';
 const PROJECT_ID = 'thinkwestky';
 const SCOPE_KEY = new URL(self.registration.scope).pathname.replace(/^\/|\/$/g, '').replace(/[^a-z0-9_-]+/gi, '_') || 'root';
 const CACHE_PREFIX = `${PROJECT_ID}-${SCOPE_KEY}-`;
@@ -29,7 +29,8 @@ function isValidDataJson(text) {
   try {
     const parsed = JSON.parse(text);
     return Boolean(parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      && parsed.metrics && typeof parsed.metrics === 'object' && !Array.isArray(parsed.metrics));
+      && parsed.metrics && typeof parsed.metrics === 'object' && !Array.isArray(parsed.metrics)
+      && Object.keys(parsed.metrics).length > 0);
   } catch {
     return false;
   }

@@ -377,3 +377,43 @@ test('C2 (M9): app.js neutralizes CSV formulas, quotes carriage returns, and kee
   assert.equal(fn('line1\rline2'), '"line1\rline2"');
   assert.equal(fn('Fulton County, KY'), '"Fulton County, KY"');
 });
+
+test('C3 (O3): sw.js rejects empty metrics ({}) in install and staleWhileRevalidate and bumps VERSION to v3', async () => {
+  const swSource = readFileSync(SW_PATH, 'utf8');
+  assert.match(swSource, /const VERSION = 'v3';/, 'Expected sw.js VERSION bumped to v3');
+
+  const scope = 'https://example.org/thinkwestky-data/';
+  const v1 = JSON.stringify({ generated: '2026-12-05T19:54:44Z', metrics: { 'fulton.labor_force': { value: 2554 } } });
+  let reply = v1;
+  const messages = [];
+  const sw = createSwHarness({
+    scope,
+    clients: [{ postMessage: (msg) => messages.push(msg) }],
+    fetchImpl: async (req) => {
+      if (req.url.endsWith('data/data.json')) return new Response(reply, { status: 200 });
+      return new Response('ok', { status: 200 });
+    },
+  });
+  await sw.dispatchLifecycle('install');
+  await sw.dispatchLifecycle('activate');
+
+  // Empty metrics object must be treated as invalid and never replace cached v1
+  reply = JSON.stringify({ generated: '2027-01-05T12:00:00Z', metrics: {} });
+  await sw.dispatchFetch(`${scope}data/data.json`);
+  assert.equal(messages.length, 0, 'Must not broadcast data-updated for empty metrics');
+
+  const r2 = await sw.dispatchFetch(`${scope}data/data.json`);
+  assert.equal(JSON.parse(r2.bodyText).metrics['fulton.labor_force'].value, 2554, 'Must keep last good cached copy');
+
+  // Install with empty metrics must not cache it
+  const swEmptyInstall = createSwHarness({
+    scope,
+    fetchImpl: async (req) => {
+      if (req.url.endsWith('data/data.json')) return new Response('{"generated":"2027-01-05T00:00:00Z","metrics":{}}', { status: 200 });
+      return new Response('ok', { status: 200 });
+    },
+  });
+  await swEmptyInstall.dispatchLifecycle('install');
+  const dataCache = await swEmptyInstall.caches.open('thinkwestky-thinkwestky-data-data');
+  assert.equal(await dataCache.match(`${scope}data/data.json`), undefined, 'Install must not cache empty metrics');
+});

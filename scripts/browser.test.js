@@ -445,7 +445,7 @@ test('L2: service worker update bypasses HTTP max-age=600 cache and saves update
         return { body: `${realApp}\nwindow.__APP_BUILD = '${release}';\n` };
       }
       if (rel === 'sw.js' && release === 'v2') {
-        return { body: realSw.replace(/const VERSION = '[^']+';/, "const VERSION = 'v3';") };
+        return { body: realSw.replace(/const VERSION = '[^']+';/, "const VERSION = 'v99';") };
       }
       return null;
     },
@@ -583,5 +583,32 @@ test('C2 (M9): CSV export neutralizes formula cells, quotes carriage returns, an
     })()`);
     assert.ok(csvText.includes('"\'=HYPERLINK(""https://evil.example"",""Click"")\rnext"'), `Formula/CR not safely escaped in CSV:\n${csvText}`);
     assert.ok(csvText.includes(',-3.5,years,'), `Real negative number must remain unquoted numeric in CSV:\n${csvText}`);
+  });
+});
+
+test('C3 (O3): empty metrics ({}) neither poisons SW cache nor blanks rendered figures in app.js', async () => {
+  let reply = FIXTURE_DATA;
+  await withTestBrowser(makeStaticHandler({ getData: () => ({ body: reply }) }), async ({ baseUrl, evalPage, navigate }) => {
+    await navigate(`${baseUrl}/`, 1000);
+    assert.equal(await evalPage(`document.querySelector('#t-workforce tbody tr:first-child td:first-of-type')?.textContent?.trim()`), '2,554');
+
+    // Server sends empty metrics object
+    reply = JSON.stringify({ generated: '2027-01-05T12:00:00Z', metrics: {} });
+    await navigate(`${baseUrl}/`, 1000);
+    assert.equal(await evalPage(`document.querySelector('#t-workforce tbody tr:first-child td:first-of-type')?.textContent?.trim()`), '2,554');
+
+    // Also verify app.js directly keeps last good figures if reload returns empty metrics
+    const kept = await evalPage(`(async () => {
+      const origFetch = window.fetch;
+      window.fetch = async () => new Response('{"generated":"2027-01-05T00:00:00Z","metrics":{}}', { status: 200 });
+      try {
+        navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: 'data-updated' } }));
+        await new Promise((r) => setTimeout(r, 200));
+        return document.querySelector('#t-workforce tbody tr:first-child td:first-of-type')?.textContent?.trim();
+      } finally {
+        window.fetch = origFetch;
+      }
+    })()`);
+    assert.equal(kept, '2,554', 'app.js must keep last good copy on empty metrics');
   });
 });
