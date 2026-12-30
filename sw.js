@@ -16,8 +16,10 @@ const SHELL = [
   'assets/js/app.js',
   'assets/logo.svg',
   'assets/fonts/montserrat-latin-wght.woff2',
+  'assets/icons/apple-touch-icon.png',
   'assets/icons/icon-192.png',
   'assets/icons/icon-512.png',
+  'assets/icons/icon-maskable-512.png',
 ];
 
 const scoped = (p) => new URL(p, self.registration.scope).href;
@@ -36,7 +38,7 @@ function isValidDataJson(text) {
 self.addEventListener('install', (e) => {
   e.waitUntil(
     Promise.all([
-      caches.open(SHELL_CACHE).then((c) => c.addAll(SHELL.map(scoped))),
+      caches.open(SHELL_CACHE).then((c) => c.addAll(SHELL.map((p) => new Request(scoped(p), { cache: 'reload' })))),
       caches.open(DATA_CACHE).then((c) =>
         fetch(DATA_URL, { cache: 'no-cache' })
           .then(async (res) => {

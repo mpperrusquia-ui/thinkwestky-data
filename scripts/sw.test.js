@@ -322,3 +322,25 @@ test('M1: sw.js ignores captive-portal HTML and malformed JSON 200 OK in install
   const dataCache = await swBadInstall.caches.open('thinkwestky-thinkwestky-data-data');
   assert.equal(await dataCache.match(`${scope}data/data.json`), undefined, 'Install cached HTML portal as data.json');
 });
+
+test('L2: install fetches all SHELL files with cache: reload and includes all app icons', async () => {
+  const scope = 'https://example.org/thinkwestky-data/';
+  const sw = createSwHarness({
+    scope,
+    fetchImpl: async (req) => {
+      if (req.url.endsWith('data/data.json')) {
+        return new Response(JSON.stringify({ generated: '2026-12-05T19:54:44Z', metrics: {} }), { status: 200 });
+      }
+      return new Response('ok', { status: 200 });
+    },
+  });
+
+  await sw.dispatchLifecycle('install');
+  const shellCalls = sw.fetchCalls.filter((c) => !c.url.endsWith('data/data.json'));
+  const urls = shellCalls.map((c) => c.url);
+  assert.ok(urls.includes(`${scope}assets/icons/apple-touch-icon.png`), 'Missing apple-touch-icon.png in SHELL');
+  assert.ok(urls.includes(`${scope}assets/icons/icon-maskable-512.png`), 'Missing icon-maskable-512.png in SHELL');
+  for (const call of shellCalls) {
+    assert.equal(call.cache, 'reload', `Expected cache: 'reload' for ${call.url}, got ${call.cache}`);
+  }
+});

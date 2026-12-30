@@ -420,3 +420,45 @@ test('M1: captive-portal 200 OK HTML does not poison cache or wipe loaded figure
     assert.equal(await evalPage(`document.querySelector('#t-workforce tbody tr:first-child td:first-of-type')?.textContent?.trim()`), '2,777');
   });
 });
+
+test('L2: service worker update bypasses HTTP max-age=600 cache and saves updated app.js', async () => {
+  const realApp = fs.readFileSync(path.join(ROOT, 'assets/js/app.js'), 'utf8');
+  const realSw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  let release = 'v1';
+  let offline = false;
+
+  const handler = makeStaticHandler({
+    isOffline: () => offline,
+    headersFor: (rel) => (rel === 'sw.js'
+      ? { 'Cache-Control': 'no-cache' }
+      : { 'Cache-Control': 'public, max-age=600' }),
+    overrideFile: (rel) => {
+      if (rel === 'assets/js/app.js') {
+        return { body: `${realApp}\nwindow.__APP_BUILD = '${release}';\n` };
+      }
+      if (rel === 'sw.js' && release === 'v2') {
+        return { body: realSw.replace(/const VERSION = '[^']+';/, "const VERSION = 'v3';") };
+      }
+      return null;
+    },
+  });
+
+  await withTestBrowser(handler, async ({ baseUrl, evalPage, navigate }) => {
+    // Visit 1: caches v1 app.js in HTTP cache (max-age=600) and installs SW
+    await navigate(`${baseUrl}/`, 1000);
+    assert.equal(await evalPage(`window.__APP_BUILD`), 'v1');
+
+    // Deploy v2 app.js + bumped SW VERSION while HTTP cache still considers v1 app.js fresh
+    release = 'v2';
+    await evalPage(`(async () => {
+      const reg = await navigator.serviceWorker.getRegistration();
+      await reg.update();
+      await new Promise((r) => setTimeout(r, 800));
+    })()`);
+
+    // Go offline and reload: must serve v2 app.js from the new shell cache, not stale HTTP-cached v1
+    offline = true;
+    await navigate(`${baseUrl}/`, 800);
+    assert.equal(await evalPage(`window.__APP_BUILD`), 'v2');
+  });
+});
