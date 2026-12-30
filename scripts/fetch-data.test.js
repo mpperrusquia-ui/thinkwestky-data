@@ -1,7 +1,8 @@
 // Run with: npm test   (no network, no API keys needed)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildBlsMetrics, buildLmaMetrics, buildSchoolMetrics, indexSeries, lausSeriesId, merge, resolveCensusVars, sanityCheck } from './fetch-data.js';
+import { readFileSync } from 'node:fs';
+import { buildBlsMetrics, buildCensusMetrics, buildLmaMetrics, buildSchoolMetrics, indexSeries, lausSeriesId, merge, resolveCensusVars, sanityCheck } from './fetch-data.js';
 
 const obs = (year, period, value) => ({ year, period, value: String(value), footnotes: [{}] });
 
@@ -110,4 +111,76 @@ test('school year label and ratio', () => {
   const m = buildSchoolMetrics('hickman_county', { year: 2024, enrollment: 759, teachers_total_fte: 55 });
   assert.equal(m['schools.hickman_county.enrollment'].period, '2024-25');
   assert.equal(m['schools.hickman_county.student_teacher_ratio'].value, 13.8);
+});
+
+// ---------------------------------------------------------------- baseline lock-in tests
+
+test('baseline: data/data.json has 57 fresh metrics that pass sanityCheck', () => {
+  const current = JSON.parse(readFileSync(new URL('../data/data.json', import.meta.url), 'utf8'));
+  const keys = Object.keys(current.metrics);
+  assert.equal(keys.length, 57);
+  assert.equal(keys.filter((k) => current.metrics[k].stale).length, 0);
+  assert.deepEqual(sanityCheck(current.metrics), []);
+});
+
+test('baseline: recorded two-county inputs reproduce all 57 metrics in data/data.json', () => {
+  const expected = JSON.parse(readFileSync(new URL('../data/data.json', import.meta.url), 'utf8')).metrics;
+  const prelim = (year, period, value) => ({ year, period, value: String(value), footnotes: [{ text: 'Data are preliminary.' }] });
+  const annual = (vals) => vals.map((v, i) => obs(String(2020 + i), 'M13', v));
+
+  // Recorded BLS fixture matching December 5, 2026 snapshot (synthetic wrapper around published figures)
+  const blsRaw = {
+    [lausSeriesId('21075', '03')]: [prelim('2026', 'M10', 5.0), ...annual([5.6, 4.5, 4.1, 4.5, 5.0, 4.8])],
+    [lausSeriesId('21075', '04')]: [prelim('2026', 'M10', 127)],
+    [lausSeriesId('21075', '05')]: [prelim('2026', 'M10', 2427)],
+    [lausSeriesId('21075', '06')]: [prelim('2026', 'M10', 2554)],
+    [lausSeriesId('21105', '03')]: [prelim('2026', 'M10', 4.5), ...annual([5.1, 4.1, 4.1, 4.3, 4.8, 4.5])],
+    [lausSeriesId('21105', '04')]: [prelim('2026', 'M10', 84)],
+    [lausSeriesId('21105', '05')]: [prelim('2026', 'M10', 1777)],
+    [lausSeriesId('21105', '06')]: [prelim('2026', 'M10', 1861)],
+    LAUST210000000000003: annual([6.5, 4.4, 4.0, 4.2, 4.8, 4.6]),
+    LNU04000000: annual([8.1, 5.3, 3.6, 3.6, 4.0, 4.3]),
+  };
+
+  // Recorded Census ACS 5-year (2020-2024) fixture
+  const baseMeta = {
+    B01003_001E: { label: 'Estimate!!Total', concept: 'Total Population' },
+    B01002_001E: { label: 'Estimate!!Median age --!!Total:' },
+    B19013_001E: { label: 'Estimate!!Median household income in the past 12 months (in 2024 inflation-adjusted dollars)' },
+    B19301_001E: { label: 'Estimate!!Per capita income in the past 12 months (in 2024 inflation-adjusted dollars)' },
+    B25077_001E: { label: 'Estimate!!Median value (dollars)' },
+    B17001_001E: { label: 'Estimate!!Total:', concept: 'Poverty Status in the Past 12 Months by Sex by Age' },
+    B17001_002E: { label: 'Estimate!!Total:!!Income in the past 12 months below poverty level:' },
+  };
+  const p = 'Estimate!!Percent!!AGE BY EDUCATIONAL ATTAINMENT!!Population 25 years and over!!';
+  const subjMeta = {
+    S1501_C02_014E: { label: `${p}High school graduate or higher` },
+    S1501_C02_015E: { label: `${p}Bachelor's degree or higher` },
+  };
+  const vars = resolveCensusVars(baseMeta, subjMeta);
+  const baseRows = [
+    ['NAME', 'B01003_001E', 'B01002_001E', 'B19013_001E', 'B19301_001E', 'B25077_001E', 'B17001_001E', 'B17001_002E', 'state', 'county'],
+    ['Fulton County, Kentucky', '6409', '40.9', '38217', '21434', '79100', '1000', '226', '21', '075'],
+    ['Hickman County, Kentucky', '4439', '45.2', '60867', '32313', '115700', '1000', '205', '21', '105'],
+  ];
+  const subjRows = [
+    ['NAME', 'S1501_C02_014E', 'S1501_C02_015E', 'state', 'county'],
+    ['Fulton County, Kentucky', '85.9', '16.1', '21', '075'],
+    ['Hickman County, Kentucky', '85.6', '15.1', '21', '105'],
+  ];
+
+  // Recorded NCES CCD (2024-25) fixture
+  const schools = {
+    ...buildSchoolMetrics('fulton_county', { year: 2024, enrollment: 611, teachers_total_fte: 45 }),
+    ...buildSchoolMetrics('fulton_independent', { year: 2024, enrollment: 293, teachers_total_fte: 18 }),
+    ...buildSchoolMetrics('hickman_county', { year: 2024, enrollment: 759, teachers_total_fte: 55 }),
+  };
+
+  const combined = merge({}, {
+    ...buildBlsMetrics(blsRaw),
+    ...buildCensusMetrics(2024, vars, baseRows, subjRows),
+    ...schools,
+  }, new Set());
+
+  assert.deepEqual(combined, expected);
 });

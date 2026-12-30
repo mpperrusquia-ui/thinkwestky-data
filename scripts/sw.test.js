@@ -1,0 +1,171 @@
+// Service worker unit tests (no browser, no network, no API keys needed).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SW_PATH = path.join(ROOT, 'sw.js');
+
+export function createSwHarness({
+  scope = 'https://example.org/thinkwestky-data/',
+  initialCaches = {},
+  fetchImpl,
+  clients = [],
+} = {}) {
+  const store = new Map();
+  for (const [name, entries] of Object.entries(initialCaches)) {
+    const m = new Map();
+    for (const [url, resp] of Object.entries(entries)) m.set(url, resp);
+    store.set(name, m);
+  }
+
+  const keyFor = (req) => (typeof req === 'string' ? req : req.url);
+  const stripSearch = (u) => u.split('?')[0];
+
+  const makeCache = (name) => {
+    if (!store.has(name)) store.set(name, new Map());
+    const map = store.get(name);
+    return {
+      async addAll(reqs) {
+        for (const r of reqs) {
+          const req = r instanceof Request ? r : new Request(r);
+          const res = await fetchFn(req);
+          if (!res.ok) throw new Error(`addAll failed: ${res.status} for ${req.url}`);
+          map.set(req.url, res.clone());
+        }
+      },
+      async match(req, opts = {}) {
+        const target = keyFor(req);
+        for (const [k, v] of map.entries()) {
+          if (opts.ignoreSearch ? stripSearch(k) === stripSearch(target) : k === target) {
+            return v.clone();
+          }
+        }
+        return undefined;
+      },
+      async put(req, res) {
+        map.set(keyFor(req), res.clone());
+      },
+    };
+  };
+
+  const caches = {
+    async open(name) { return makeCache(name); },
+    async keys() { return [...store.keys()]; },
+    async delete(name) { return store.delete(name); },
+    async match(req, opts = {}) {
+      for (const name of store.keys()) {
+        const hit = await makeCache(name).match(req, opts);
+        if (hit) return hit;
+      }
+      return undefined;
+    },
+  };
+
+  const fetchCalls = [];
+  const fetchFn = async (input, init) => {
+    const req = input instanceof Request ? input : new Request(input, init);
+    fetchCalls.push({ url: req.url, cache: req.cache });
+    if (fetchImpl) return fetchImpl(req, init);
+    return new Response('ok', { status: 200 });
+  };
+
+  const listeners = new Map();
+  const selfObj = {
+    location: new URL(scope),
+    registration: { scope },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    },
+    async skipWaiting() {},
+    clients: {
+      async claim() {},
+      async matchAll() { return clients; },
+    },
+  };
+
+  const context = vm.createContext({
+    self: selfObj,
+    caches,
+    fetch: fetchFn,
+    Request,
+    Response,
+    URL,
+    Promise,
+    console,
+  });
+  const code = readFileSync(SW_PATH, 'utf8');
+  vm.runInContext(code, context, { filename: 'sw.js' });
+
+  async function dispatchLifecycle(type) {
+    const waits = [];
+    for (const fn of listeners.get(type) || []) {
+      fn({ waitUntil(p) { waits.push(p); } });
+    }
+    await Promise.all(waits);
+  }
+
+  async function dispatchFetch(url, { mode = 'cors', method = 'GET' } = {}) {
+    let responsePromise;
+    const waits = [];
+    const req = { url, method, mode };
+    const ev = {
+      request: req,
+      respondWith(p) { responsePromise = Promise.resolve(p); },
+      waitUntil(p) { waits.push(p); },
+    };
+    for (const fn of listeners.get('fetch') || []) fn(ev);
+    const response = responsePromise ? await responsePromise : undefined;
+    // Simulate browser consuming the response body before background work finishes
+    const bodyText = response ? await response.text() : null;
+    await Promise.all(waits);
+    return { response, bodyText };
+  }
+
+  return { store, caches, fetchCalls, dispatchLifecycle, dispatchFetch };
+}
+
+test('baseline: every file in sw.js SHELL and manifest.webmanifest exists on disk', () => {
+  const swSource = readFileSync(SW_PATH, 'utf8');
+  const m = swSource.match(/const SHELL = \[([\s\S]*?)\];/);
+  assert.ok(m, 'SHELL array not found in sw.js');
+  const shellPaths = [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]);
+  assert.ok(shellPaths.length >= 9);
+  for (const rel of shellPaths) {
+    const full = rel === './' ? path.join(ROOT, 'index.html') : path.join(ROOT, rel);
+    assert.ok(existsSync(full), `Missing SHELL asset: ${rel}`);
+  }
+  const manifest = JSON.parse(readFileSync(path.join(ROOT, 'manifest.webmanifest'), 'utf8'));
+  for (const icon of manifest.icons) {
+    assert.ok(existsSync(path.join(ROOT, icon.src)), `Missing manifest icon: ${icon.src}`);
+  }
+});
+
+test('baseline: sw.js installs shell files and serves them when offline', async () => {
+  const scope = 'https://example.org/thinkwestky-data/';
+  let online = true;
+  const sw = createSwHarness({
+    scope,
+    fetchImpl: async (req) => {
+      if (!online) throw new Error('offline');
+      if (req.url.endsWith('data/data.json')) {
+        return new Response(JSON.stringify({ generated: '2026-12-05T19:54:44Z', metrics: {} }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(`body:${req.url}`, { status: 200 });
+    },
+  });
+  await sw.dispatchLifecycle('install');
+  await sw.dispatchLifecycle('activate');
+
+  online = false;
+  const { response, bodyText } = await sw.dispatchFetch(`${scope}assets/js/app.js`);
+  assert.equal(response.status, 200);
+  assert.equal(bodyText, `body:${scope}assets/js/app.js`);
+});

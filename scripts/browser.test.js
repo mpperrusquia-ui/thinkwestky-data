@@ -1,0 +1,279 @@
+// Real-browser tests using locally installed Chrome/Chromium via CDP.
+// Zero npm dependencies, no external network access, no API keys needed.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn, execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.woff2': 'font/woff2',
+  '.txt': 'text/plain; charset=utf-8',
+};
+
+function findChrome() {
+  const candidates = [
+    process.env.CHROME_PATH,
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/Chromium.app/Contents/MacOS/Chromium',
+    '/usr/bin/google-chrome',
+    '/usr/bin/google-chrome-stable',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+  ].filter(Boolean);
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
+  }
+  for (const bin of ['google-chrome', 'chromium', 'chromium-browser']) {
+    try {
+      const out = execFileSync('which', [bin], { encoding: 'utf8' }).trim();
+      if (out) return out;
+    } catch {}
+  }
+  throw new Error('Chrome/Chromium binary not found; set CHROME_PATH to run browser tests.');
+}
+
+class CDP {
+  constructor(url) {
+    this.ws = new WebSocket(url);
+    this.id = 0;
+    this.pending = new Map();
+    this.listeners = new Map();
+  }
+  async connect() {
+    await new Promise((resolve, reject) => {
+      this.ws.addEventListener('open', resolve, { once: true });
+      this.ws.addEventListener('error', reject, { once: true });
+    });
+    this.ws.addEventListener('message', (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.id) {
+        const p = this.pending.get(msg.id);
+        this.pending.delete(msg.id);
+        if (msg.error) p.reject(new Error(JSON.stringify(msg.error)));
+        else p.resolve(msg.result);
+      } else if (msg.method) {
+        for (const fn of this.listeners.get(msg.method) || []) fn(msg.params, msg.sessionId);
+      }
+    });
+  }
+  send(method, params = {}, sessionId) {
+    const id = ++this.id;
+    const payload = { id, method, params };
+    if (sessionId) payload.sessionId = sessionId;
+    this.ws.send(JSON.stringify(payload));
+    return new Promise((resolve, reject) => this.pending.set(id, { resolve, reject }));
+  }
+  on(method, fn) {
+    if (!this.listeners.has(method)) this.listeners.set(method, []);
+    this.listeners.get(method).push(fn);
+  }
+  off(method, fn) {
+    const list = this.listeners.get(method);
+    if (!list) return;
+    const i = list.indexOf(fn);
+    if (i >= 0) list.splice(i, 1);
+  }
+  close() {
+    try { this.ws.close(); } catch {}
+  }
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function withTestBrowser(handler, fn) {
+  const chromeBin = findChrome();
+  const server = http.createServer(handler);
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'twky-browser-test-'));
+
+  const chrome = spawn(chromeBin, [
+    '--headless=new',
+    '--remote-debugging-port=0',
+    `--user-data-dir=${userDataDir}`,
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--disable-gpu',
+    'about:blank',
+  ], { stdio: ['ignore', 'pipe', 'pipe'] });
+
+  let cdp;
+  try {
+    const wsUrl = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Chrome startup timed out')), 15000);
+      let buf = '';
+      chrome.stderr.on('data', (chunk) => {
+        buf += chunk.toString();
+        const m = buf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+        if (m) { clearTimeout(timer); resolve(m[1]); }
+      });
+      chrome.on('exit', (code) => { clearTimeout(timer); reject(new Error(`Chrome exited ${code}: ${buf}`)); });
+    });
+
+    cdp = new CDP(wsUrl);
+    await cdp.connect();
+    const { targetInfos } = await cdp.send('Target.getTargets');
+    const pageTarget = targetInfos.find((t) => t.type === 'page');
+    const { sessionId } = await cdp.send('Target.attachToTarget', { targetId: pageTarget.targetId, flatten: true });
+    await cdp.send('Page.enable', {}, sessionId);
+    await cdp.send('Runtime.enable', {}, sessionId);
+    await cdp.send('Network.enable', {}, sessionId);
+
+    const exceptions = [];
+    const consoleErrors = [];
+    cdp.on('Runtime.exceptionThrown', (p, sid) => {
+      if (sid === sessionId) exceptions.push(p.exceptionDetails.exception?.description || p.exceptionDetails.text);
+    });
+    cdp.on('Runtime.consoleAPICalled', (p, sid) => {
+      if (sid === sessionId && p.type === 'error') {
+        consoleErrors.push(p.args.map((a) => a.value ?? a.description).join(' '));
+      }
+    });
+
+    const evalPage = async (expression) => {
+      const res = await cdp.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId);
+      if (res.exceptionDetails) {
+        throw new Error(res.exceptionDetails.exception?.description || res.exceptionDetails.text);
+      }
+      return res.result.value;
+    };
+
+    const navigate = async (url, waitMs = 600) => {
+      const loaded = new Promise((resolve) => {
+        const onLoad = (_, sid) => {
+          if (sid === sessionId) {
+            cdp.off('Page.loadEventFired', onLoad);
+            resolve();
+          }
+        };
+        cdp.on('Page.loadEventFired', onLoad);
+      });
+      await cdp.send('Page.navigate', { url }, sessionId);
+      await loaded;
+      if (waitMs) await sleep(waitMs);
+    };
+
+    const setViewport = (width, height, mobile = false) =>
+      cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: mobile ? 2 : 1, mobile }, sessionId);
+
+    await fn({ baseUrl, cdp, sessionId, evalPage, navigate, setViewport, exceptions, consoleErrors });
+  } finally {
+    if (cdp) cdp.close();
+    chrome.kill();
+    await new Promise((resolve) => {
+      chrome.once('exit', resolve);
+      setTimeout(resolve, 1500);
+    });
+    server.close();
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+  }
+}
+
+function makeStaticHandler({
+  prefix = '',
+  getData,
+  isOffline = () => false,
+  overrideFile,
+  headersFor = () => ({}),
+  onRequest,
+} = {}) {
+  return (req, res) => {
+    if (onRequest) onRequest(req);
+    if (isOffline()) {
+      req.socket.destroy();
+      return;
+    }
+    let urlPath = req.url.split('?')[0];
+    if (prefix) {
+      if (!urlPath.startsWith(prefix)) {
+        res.writeHead(404);
+        res.end('Not found');
+        return;
+      }
+      urlPath = urlPath.slice(prefix.length) || '/';
+    }
+    if (urlPath === '/data/data.json' && getData) {
+      const reply = getData(req);
+      res.writeHead(reply.status ?? 200, {
+        'Content-Type': reply.contentType ?? 'application/json; charset=utf-8',
+        'Cache-Control': 'no-cache',
+        ...(reply.headers || {}),
+      });
+      res.end(reply.body);
+      return;
+    }
+    const rel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
+    if (overrideFile) {
+      const custom = overrideFile(rel, req);
+      if (custom) {
+        res.writeHead(custom.status ?? 200, {
+          'Content-Type': custom.contentType ?? (MIME[path.extname(rel)] || 'application/octet-stream'),
+          ...headersFor(rel),
+          ...(custom.headers || {}),
+        });
+        res.end(custom.body);
+        return;
+      }
+    }
+    const full = path.join(ROOT, rel);
+    if (!full.startsWith(ROOT) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) {
+      res.writeHead(404);
+      res.end('Not found');
+      return;
+    }
+    const ext = path.extname(full);
+    res.writeHead(200, {
+      'Content-Type': MIME[ext] || 'application/octet-stream',
+      ...headersFor(rel),
+    });
+    fs.createReadStream(full).pipe(res);
+  };
+}
+
+test('baseline: page renders all sections cleanly at 375px and 1280px with no errors', async () => {
+  await withTestBrowser(makeStaticHandler(), async ({ baseUrl, evalPage, navigate, setViewport, exceptions, consoleErrors }) => {
+    for (const [w, h, mobile] of [[375, 812, true], [1280, 800, false]]) {
+      await setViewport(w, h, mobile);
+      await navigate(`${baseUrl}/`);
+      const snap = await evalPage(`(() => ({
+        overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
+        fultonLF: document.querySelector('#t-workforce tbody tr:first-child td:first-of-type')?.textContent?.trim(),
+        hickmanLF: document.querySelector('#t-workforce tbody tr:first-child td:nth-of-type(2)')?.textContent?.trim(),
+        updated: document.querySelector('#updated')?.textContent?.trim(),
+        workforceRows: document.querySelectorAll('#t-workforce tbody tr').length,
+        historyRows: document.querySelectorAll('#t-history tbody tr').length,
+        demographicsRows: document.querySelectorAll('#t-demographics tbody tr').length,
+        schoolsRows: document.querySelectorAll('#t-schools tbody tr').length,
+        regionHidden: document.getElementById('region')?.hidden,
+        chartPaths: document.querySelectorAll('svg.plot path').length,
+        logoLoaded: document.querySelector('.brand img')?.naturalWidth > 0,
+      }))()`);
+      assert.equal(snap.overflowX, false, `Horizontal overflow at ${w}px`);
+      assert.equal(snap.fultonLF, '2,554');
+      assert.equal(snap.hickmanLF, '1,861');
+      assert.equal(snap.updated, 'Data last refreshed December 5, 2026.');
+      assert.equal(snap.workforceRows, 4);
+      assert.equal(snap.historyRows, 6);
+      assert.equal(snap.demographicsRows, 8);
+      assert.equal(snap.schoolsRows, 3);
+      assert.equal(snap.regionHidden, true);
+      assert.equal(snap.chartPaths, 4);
+      assert.equal(snap.logoLoaded, true);
+    }
+    assert.deepEqual(exceptions, []);
+    assert.deepEqual(consoleErrors, []);
+  });
+});

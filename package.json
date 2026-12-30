@@ -6,7 +6,9 @@
   "engines": { "node": ">=20" },
   "scripts": {
     "refresh": "node scripts/fetch-data.js",
-    "test": "node --test scripts/fetch-data.test.js",
+    "test": "node --test scripts/fetch-data.test.js scripts/sw.test.js scripts/browser.test.js",
+    "test:unit": "node --test scripts/fetch-data.test.js scripts/sw.test.js",
+    "test:browser": "node --test scripts/browser.test.js",
     "serve": "python3 -m http.server 8080"
   }
 }
