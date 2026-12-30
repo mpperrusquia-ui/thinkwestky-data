@@ -501,3 +501,64 @@ test('B4 (45-day notice): shows notice when last_checked (or fallback generated)
     assert.equal(await evalPage(`document.getElementById('stale-notice')?.hidden`), true);
   }, { nowIso: '2027-02-06T12:00:00Z' });
 });
+
+test('C1 (M8): blocks non-https links, sets tooltip colors via DOM under CSP, and works in a cross-origin iframe', async () => {
+  const poisoned = JSON.parse(FIXTURE_DATA);
+  poisoned.metrics['fulton.population'].source_url = 'javascript:window.__xss=1';
+  poisoned.metrics['fulton.population'].source = 'Test <img src=x onerror="window.__xss=2"> Source';
+  const payload = JSON.stringify(poisoned);
+
+  await withTestBrowser(makeStaticHandler({ getData: () => ({ body: payload }) }), async ({ baseUrl, evalPage, navigate, exceptions, consoleErrors }) => {
+    await navigate(`${baseUrl}/`, 800);
+    const check = await evalPage(`(() => {
+      const demoLinks = [...document.querySelectorAll('#demographics .asof a')].map((a) => a.getAttribute('href'));
+      const hit = document.querySelector('svg.plot .hit');
+      const r = hit.getBoundingClientRect();
+      hit.dispatchEvent(new PointerEvent('pointermove', { clientX: r.left + r.width / 2, clientY: r.top + 10, bubbles: true }));
+      const swatches = [...document.querySelectorAll('.tooltip i')].map((i) => i.style.backgroundColor);
+      return {
+        xss: window.__xss || null,
+        hasJsHref: demoLinks.some((h) => /^javascript:/i.test(h || '')),
+        demoAsofText: document.querySelector('#demographics .asof')?.textContent || '',
+        swatches,
+        tipHidden: document.querySelector('.tooltip')?.hidden,
+      };
+    })()`);
+    assert.equal(check.xss, null);
+    assert.equal(check.hasJsHref, false, 'javascript: href must not be rendered');
+    assert.ok(check.demoAsofText.includes('Test <img src=x onerror="window.__xss=2"> Source'));
+    assert.equal(check.tipHidden, false);
+    assert.equal(check.swatches.length, 4);
+    assert.ok(check.swatches.every((c) => c.startsWith('rgb(')), `Expected DOM swatch colors, got ${JSON.stringify(check.swatches)}`);
+    assert.deepEqual(exceptions, []);
+    assert.deepEqual(consoleErrors, [], `Unexpected console/CSP errors: ${consoleErrors.join('; ')}`);
+  });
+
+  // Cross-origin iframe test: host server on a separate port embeds the app
+  await withTestBrowser(makeStaticHandler(), async ({ baseUrl: appUrl, cdp, sessionId, evalPage, navigate, exceptions, consoleErrors }) => {
+    const hostServer = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html><html><body><h1>Host Site</h1><iframe id="embed" src="${appUrl}/" width="400" height="600"></iframe></body></html>`);
+    });
+    await new Promise((r) => hostServer.listen(0, '127.0.0.1', r));
+    const hostPort = hostServer.address().port;
+    try {
+      await navigate(`http://127.0.0.1:${hostPort}/`, 1200);
+      const { frameTree } = await cdp.send('Page.getFrameTree', {}, sessionId);
+      const child = frameTree.childFrames?.[0]?.frame;
+      assert.ok(child, 'Expected embedded child iframe');
+      assert.ok(child.url.startsWith(appUrl), `Unexpected iframe URL: ${child.url}`);
+      const { executionContextId } = await cdp.send('Page.createIsolatedWorld', { frameId: child.id, worldName: 'audit' }, sessionId);
+      const evalChild = await cdp.send('Runtime.evaluate', {
+        contextId: executionContextId,
+        expression: `document.querySelector('#t-workforce tbody tr:first-child td:first-of-type')?.textContent?.trim()`,
+        returnByValue: true,
+      }, sessionId);
+      assert.equal(evalChild.result.value, '2,554', 'Iframe must render figures cleanly on a different origin');
+      assert.deepEqual(exceptions, []);
+      assert.deepEqual(consoleErrors, []);
+    } finally {
+      hostServer.close();
+    }
+  });
+});

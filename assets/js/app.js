@@ -29,6 +29,15 @@
 
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
+  function safeUrl(u) {
+    try {
+      const parsed = new URL(String(u));
+      return parsed.protocol === 'https:' ? parsed.href : null;
+    } catch {
+      return null;
+    }
+  }
+
   function fmt(m) {
     if (!m) return '—';
     const v = m.value;
@@ -76,9 +85,16 @@
       if (ps.length > 1 && ps.every((p) => /^\d{4}$/.test(p))) return `${ps[0]}–${ps[ps.length - 1]}`;
       return ps.map(fmtPeriod).join(', ');
     };
-    const parts = [...seen.values()].map((e) =>
-      `<a href="${esc(e.url)}">${esc(e.source)}</a>${e.source.includes(periodText(e)) ? '' : `, ${esc(periodText(e))}`}${e.notes.size ? ` (${[...e.notes].join(', ')})` : ''}${e.stale ? ' <span class="stale-tag">Not updated</span>' : ''}`);
-    return `<p class="asof"><span class="asof-label">Source:</span> ${parts.join('; ')}.${extra ? ` ${extra}` : ''}</p>`;
+    const parts = [...seen.values()].map((e) => {
+      const href = safeUrl(e.url);
+      const label = href ? `<a href="${esc(href)}">${esc(e.source)}</a>` : esc(e.source);
+      const pText = periodText(e);
+      const periodPart = e.source.includes(pText) ? '' : `, ${esc(pText)}`;
+      const notesPart = e.notes.size ? ` (${[...e.notes].map(esc).join(', ')})` : '';
+      const stalePart = e.stale ? ' <span class="stale-tag">Not updated</span>' : '';
+      return `${label}${periodPart}${notesPart}${stalePart}`;
+    });
+    return `<p class="asof"><span class="asof-label">Source:</span> ${parts.join('; ')}.${extra ? ` ${esc(extra)}` : ''}</p>`;
   }
 
   // ------------------------------------------------------------ tables + CSV
@@ -90,11 +106,11 @@
       `<tr><th scope="row">${esc(r.label)}${r.sub ? `<span class="sub">${esc(r.sub)}</span>` : ''}</th>${r.cells.map((c) => `<td class="num">${typeof c === 'string' ? esc(c) : cell(c)}</td>`).join('')}</tr>`).join('');
     csvStore[id] = { rows: csv, name: csvName };
     return `<div class="table-block">
-      <div class="table-scroll"><table id="${id}">
+      <div class="table-scroll"><table id="${esc(id)}">
         <caption>${esc(caption)}</caption>
         <thead>${thead}</thead><tbody>${tbody}</tbody>
       </table></div>
-      <button type="button" class="btn-csv" data-csv="${id}">Download CSV</button>
+      <button type="button" class="btn-csv" data-csv="${esc(id)}">Download CSV</button>
     </div>`;
   }
 
@@ -253,14 +269,14 @@
       grid += `<line class="grid${v === 0 ? ' base' : ''}" x1="${pad.l}" x2="${W - pad.r}" y1="${y(v)}" y2="${y(v)}"/>
         <text class="tick" x="${pad.l - 8}" y="${y(v) + 4}" text-anchor="end">${v}%</text>`;
     }
-    const xTicks = years.map((yr, i) => `<text class="tick" x="${x(i)}" y="${H - 10}" text-anchor="middle">${yr}</text>`).join('');
+    const xTicks = years.map((yr, i) => `<text class="tick" x="${x(i)}" y="${H - 10}" text-anchor="middle">${esc(yr)}</text>`).join('');
 
     const lines = SERIES.map((s) => {
       const pts = years.map((yr, i) => [x(i), get(s.key, yr)?.value]).filter(([, v]) => v != null);
       if (!pts.length) return '';
       const d = pts.map(([px, v], i) => `${i ? 'L' : 'M'}${px.toFixed(1)},${y(v).toFixed(1)}`).join('');
-      const dots = pts.map(([px, v]) => `<circle cx="${px}" cy="${y(v)}" r="4" fill="${s.color}"/>`).join('');
-      return `<g class="series"><path d="${d}" stroke="${s.color}"${s.dash ? ` stroke-dasharray="${s.dash}"` : ''}/>${dots}</g>`;
+      const dots = pts.map(([px, v]) => `<circle cx="${px}" cy="${y(v)}" r="4" fill="${esc(s.color)}"/>`).join('');
+      return `<g class="series"><path d="${d}" stroke="${esc(s.color)}"${s.dash ? ` stroke-dasharray="${esc(s.dash)}"` : ''}/>${dots}</g>`;
     }).join('');
 
     // Direct labels at the line ends, nudged apart so they never collide.
@@ -280,13 +296,13 @@
       return a != null && b != null ? `${s.name} ${a.toFixed(1)}% in ${first} and ${b.toFixed(1)}% in ${lastYr}` : '';
     }).filter(Boolean).join('; ');
 
-    const legend = SERIES.map((s) => `<li><svg width="22" height="10" aria-hidden="true"><line x1="1" x2="21" y1="5" y2="5" stroke="${s.color}" stroke-width="2.5"${s.dash ? ` stroke-dasharray="4 3"` : ''}/></svg>${esc(s.name)}</li>`).join('');
+    const legend = SERIES.map((s) => `<li><svg width="22" height="10" aria-hidden="true"><line x1="1" x2="21" y1="5" y2="5" stroke="${esc(s.color)}" stroke-width="2.5"${s.dash ? ' stroke-dasharray="4 3"' : ''}/></svg>${esc(s.name)}</li>`).join('');
 
     return `<figure class="chart" data-years='${esc(JSON.stringify(years))}' data-w="${W}" data-l="${pad.l}" data-r="${pad.r}">
       <ul class="legend" aria-hidden="true">${legend}</ul>
       <div class="chart-box">
         <svg class="plot" viewBox="0 0 ${W} ${H}" role="img" aria-labelledby="chart-title chart-desc" preserveAspectRatio="xMidYMid meet">
-          <title id="chart-title">Annual unemployment rate, ${first}–${lastYr}</title>
+          <title id="chart-title">Annual unemployment rate, ${esc(first)}–${esc(lastYr)}</title>
           <desc id="chart-desc">Line chart. ${esc(summary)}. Every value is in the table below.</desc>
           ${grid}${xTicks}
           <line class="crosshair" x1="0" x2="0" y1="${pad.t}" y2="${H - pad.b}" visibility="hidden"/>
@@ -319,10 +335,20 @@
       cross.setAttribute('x1', xAt(i));
       cross.setAttribute('x2', xAt(i));
       cross.setAttribute('visibility', 'visible');
-      tip.innerHTML = `<strong>${years[i]}</strong>${SERIES.map((s) => {
+      tip.textContent = '';
+      const heading = document.createElement('strong');
+      heading.textContent = String(years[i]);
+      tip.appendChild(heading);
+      for (const s of SERIES) {
         const m = get(s.key, years[i]);
-        return `<span><i style="background:${s.color}"></i>${esc(s.name)}<b>${m ? `${m.value.toFixed(1)}%` : '—'}</b></span>`;
-      }).join('')}`;
+        const row = document.createElement('span');
+        const swatch = document.createElement('i');
+        swatch.style.backgroundColor = s.color;
+        const val = document.createElement('b');
+        val.textContent = m && typeof m.value === 'number' && Number.isFinite(m.value) ? `${m.value.toFixed(1)}%` : '—';
+        row.append(swatch, document.createTextNode(s.name), val);
+        tip.appendChild(row);
+      }
       tip.hidden = false;
       const box = fig.querySelector('.chart-box').getBoundingClientRect();
       const px = (xAt(i) / W) * box.width;

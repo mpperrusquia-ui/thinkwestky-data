@@ -351,3 +351,13 @@ test('B4 (45-day notice): index.html includes stale-notice element and app.js ch
   assert.match(html, /id="stale-notice"/);
   assert.match(js, /last_checked\s*\|\|\s*data\.generated/);
 });
+
+test('C1 (M8): index.html has strict CSP without frame-ancestors and app.js validates https URLs without inline style attributes', () => {
+  const html = readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const js = readFileSync(path.join(ROOT, 'assets/js/app.js'), 'utf8');
+  assert.match(html, /http-equiv="Content-Security-Policy"/i, 'Missing CSP meta tag');
+  assert.match(html, /style-src 'self'/, 'CSP must restrict style-src to self');
+  assert.doesNotMatch(html, /unsafe-inline/, 'CSP must not allow unsafe-inline');
+  assert.doesNotMatch(js, /style="background:/, 'Tooltip must set colors via DOM, not inline style attribute');
+  assert.match(js, /protocol\s*===\s*'https:'/, 'app.js must allow only https: source URLs');
+});
