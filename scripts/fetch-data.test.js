@@ -121,6 +121,10 @@ function validateLiveData(doc) {
   assert.ok(doc && typeof doc === 'object' && !Array.isArray(doc), 'data.json must be a JSON object');
   assert.equal(typeof doc.generated, 'string', 'data.json must have a generated timestamp');
   assert.ok(!Number.isNaN(Date.parse(doc.generated)), `Invalid generated timestamp: ${doc.generated}`);
+  if (doc.last_checked !== undefined) {
+    assert.equal(typeof doc.last_checked, 'string', 'last_checked must be an ISO string when present');
+    assert.ok(!Number.isNaN(Date.parse(doc.last_checked)), `Invalid last_checked timestamp: ${doc.last_checked}`);
+  }
   assert.ok(doc.metrics && typeof doc.metrics === 'object' && !Array.isArray(doc.metrics), 'data.json must have a metrics object');
   const entries = Object.entries(doc.metrics);
   assert.ok(entries.length > 0, 'data.json metrics must not be empty');
@@ -739,4 +743,69 @@ test('B2 (M4, N4): refresh.yml uses one separate alert job covering refresh and 
   );
   // Only one issue-reporting step in the entire workflow (no duplicate reports)
   assert.equal((yml.match(/gh issue create/g) || []).length, 1, 'Expected exactly one gh issue create step');
+});
+
+test('B3 (last_checked): writes last_checked on every completed run (exit 0 or 2) while keeping generated unchanged when metrics do not change', async () => {
+  const decFile = JSON.parse(readFileSync(new URL('./fixtures/data-2026-12-05.json', import.meta.url), 'utf8'));
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'twky-b3-'));
+  try {
+    const dataFile = path.join(dir, 'data.json');
+    const lmaFile = path.join(dir, 'lma.json');
+    const overridesFile = path.join(dir, 'overrides.json');
+    writeFileSync(dataFile, JSON.stringify(decFile, null, 2));
+    writeFileSync(lmaFile, JSON.stringify({ confirmed: false, counties: [] }));
+    writeFileSync(overridesFile, JSON.stringify({ overrides: [] }));
+
+    const byDataset = (ds) => Object.fromEntries(Object.entries(decFile.metrics).filter(([, m]) => m.dataset === ds).map(([k, m]) => [k, { ...m }]));
+
+    // 1. Completed run (exit 0) with ZERO metric changes -> last_checked updates, generated stays Dec 5
+    const r0 = await runRefresh({
+      dataFile,
+      lmaFile,
+      overridesFile,
+      env: { BLS_API_KEY: 'k1', CENSUS_API_KEY: 'k2' },
+      now: new Date('2027-01-05T18:00:00Z'),
+      fetchers: {
+        bls: async () => byDataset('bls'),
+        census: async () => byDataset('census'),
+        schools: async () => byDataset('schools'),
+      },
+      log: () => {},
+      error: () => {},
+    });
+    assert.equal(r0.exitCode, 0);
+    assert.equal(r0.wrote, true);
+    const saved0 = JSON.parse(readFileSync(dataFile, 'utf8'));
+    assert.equal(saved0.generated, decFile.generated, 'generated must stay unchanged when figures did not change');
+    assert.equal(saved0.last_checked, '2027-01-05T18:00:00Z');
+    validateLiveData(saved0);
+
+    // 2. Completed partial run (exit 2) with one failing source -> last_checked updates
+    const r2 = await runRefresh({
+      dataFile,
+      lmaFile,
+      overridesFile,
+      env: { BLS_API_KEY: 'k1', CENSUS_API_KEY: 'k2' },
+      now: new Date('2027-02-05T18:00:00Z'),
+      fetchers: {
+        bls: async () => byDataset('bls'),
+        census: async () => byDataset('census'),
+        schools: async () => { throw new Error('schools down'); },
+      },
+      log: () => {},
+      error: () => {},
+    });
+    assert.equal(r2.exitCode, 2);
+    assert.equal(r2.wrote, true);
+    const saved2 = JSON.parse(readFileSync(dataFile, 'utf8'));
+    assert.equal(saved2.last_checked, '2027-02-05T18:00:00Z');
+    assert.equal(saved2.metrics['schools.fulton_county.enrollment'].stale, true);
+    validateLiveData(saved2);
+
+    // Also confirm validateLiveData accepts both with and without last_checked and rejects invalid
+    validateLiveData(decFile);
+    assert.throws(() => validateLiveData({ ...decFile, last_checked: 'not-a-date' }));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

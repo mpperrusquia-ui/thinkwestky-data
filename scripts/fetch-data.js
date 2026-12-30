@@ -749,14 +749,16 @@ export async function runRefresh({
     return { exitCode: 1, wrote: false, errors };
   }
 
-  let wrote = false;
-  if (JSON.stringify(metrics) === JSON.stringify(previous)) {
-    log('\nNo changes; data.json left as is.');
-  } else {
-    const out = { generated: now.toISOString().replace(/\.\d{3}Z$/, 'Z'), metrics };
-    writeFileSync(dataFile, `${JSON.stringify(out, null, 2)}\n`);
-    wrote = true;
+  const nowIso = now.toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const metricsChanged = JSON.stringify(metrics) !== JSON.stringify(previous);
+  const generated = metricsChanged || !previousFile.generated ? nowIso : previousFile.generated;
+  const out = { generated, last_checked: nowIso, metrics };
+  writeFileSync(dataFile, `${JSON.stringify(out, null, 2)}\n`);
+  const wrote = true;
+  if (metricsChanged) {
     log(`\nWrote ${Object.keys(metrics).length} metrics to data/data.json`);
+  } else {
+    log(`\nNo metric changes; updated last_checked (${nowIso}) in data/data.json`);
   }
 
   if (errors.length) {
