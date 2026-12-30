@@ -1,0 +1,116 @@
+{
+  "id": "thinkwestky",
+  "legacy_cache_prefix": "thinkwestky",
+  "site_url": "https://mpperrusquia-ui.github.io/thinkwestky-data/",
+  "user_agent": "thinkwestky-data-refresh/1.0 (+https://github.com/mpperrusquia-ui/thinkwestky-data)",
+  "counties": [
+    { "key": "fulton", "name": "Fulton County", "short_name": "Fulton Co.", "state": "KY", "fips": "21075" },
+    { "key": "hickman", "name": "Hickman County", "short_name": "Hickman Co.", "state": "KY", "fips": "21105" }
+  ],
+  "comparisons": [
+    { "key": "kentucky", "name": "Kentucky", "series": "LAUST210000000000003" },
+    { "key": "us", "name": "U.S.", "csv_name": "United States", "series": "LNU04000000", "dash": "6 4" }
+  ],
+  "school_districts": [
+    { "key": "fulton_county", "name": "Fulton County Schools", "county": "Fulton", "state": "KY", "state_fips": "21", "leaid": "2102100" },
+    { "key": "fulton_independent", "name": "Fulton Independent Schools", "county": "Fulton", "state": "KY", "state_fips": "21", "leaid": "2102070" },
+    { "key": "hickman_county", "name": "Hickman County Schools", "county": "Hickman", "state": "KY", "state_fips": "21", "leaid": "2102790" }
+  ],
+  "sources": {
+    "bls_laus": true,
+    "census_acs": true,
+    "ccd_schools": true
+  },
+  "sections": ["workforce", "history", "region", "demographics", "schools", "contact"],
+  "files": {
+    "data": "data/data.json",
+    "overrides": "validation-overrides.json",
+    "labor_market_area": "labor-market-area.json"
+  },
+  "csv_prefix": "fulton-hickman",
+  "page": {
+    "title": "Fulton & Hickman County Data | Fulton-Hickman Counties EDP",
+    "app_name": "Fulton & Hickman County Data",
+    "short_name": "FH County Data",
+    "app_description": "Workforce and demographic data for Fulton and Hickman Counties, Kentucky.",
+    "heading": "Fulton & Hickman County Data",
+    "description": "Current labor force, unemployment, demographic, and school data for Fulton County and Hickman County, Kentucky, updated monthly from the U.S. Bureau of Labor Statistics and Census Bureau.",
+    "lede": "Workforce and community figures for Fulton County and Hickman County, Kentucky, pulled each month from federal sources. Every figure lists its source and date.",
+    "print_source": "from the Fulton-Hickman Counties EDP data page.",
+    "bls_source_note": "County, Kentucky, and U.S. figures are not seasonally adjusted.",
+    "back_link": { "label": "Back to thinkwestky.org", "url": "https://thinkwestky.org/" }
+  },
+  "header": {
+    "enabled": true,
+    "logo": {
+      "src": "assets/logo.svg",
+      "alt": "Fulton-Hickman Counties Economic Development Partnership",
+      "url": "https://thinkwestky.org/",
+      "width": 176,
+      "height": 60
+    },
+    "action": { "label": "Contact us", "href": "#contact" }
+  },
+  "cta": {
+    "aria_label": "Contact the EDP",
+    "lead": "Evaluating a site in Fulton or Hickman County?",
+    "body": "We can put together labor, utility, and site details for your project.",
+    "email": "director@thinkwestky.org",
+    "phone": "270-970-2170",
+    "phone_href": "+12709702170"
+  },
+  "contact": {
+    "intro": "The Fulton-Hickman Counties Economic Development Partnership helps companies find sites, workforce, and incentives in far western Kentucky. Ask us for anything you don't see here.",
+    "email": "director@thinkwestky.org",
+    "phone": "270-970-2170",
+    "phone_href": "+12709702170",
+    "web_label": "thinkwestky.org",
+    "web_url": "https://thinkwestky.org/"
+  },
+  "theme": {
+    "accent": "#1a428a",
+    "accent_dark": "#12306a",
+    "accent_2": "#f5333f",
+    "accent_2_ink": "#c8202b",
+    "accent_2_hover": "#a11822",
+    "tint": "#eef2f9",
+    "page": "#f7f7f8",
+    "heading_font": {
+      "family": "Montserrat",
+      "file": "assets/fonts/montserrat-latin-wght.woff2",
+      "weight": "400 800"
+    },
+    "chart_colors": ["#2f5fb3", "#e0303c", "#16998a", "#c27c0e"]
+  },
+  "icons": {
+    "icon_192": "assets/icons/icon-192.png",
+    "icon_512": "assets/icons/icon-512.png",
+    "maskable_512": "assets/icons/icon-maskable-512.png",
+    "apple_touch": "assets/icons/apple-touch-icon.png"
+  },
+  "validation": {
+    "unemployment_rate_max": 30,
+    "population_min": 50,
+    "population_max": 50000000,
+    "median_age_min": 15,
+    "median_age_max": 75,
+    "median_household_income_min": 10000,
+    "median_household_income_max": 500000,
+    "per_capita_income_min": 5000,
+    "per_capita_income_max": 300000,
+    "median_home_value_min": 15000,
+    "median_home_value_max": 5000000,
+    "student_teacher_ratio_min": 3,
+    "student_teacher_ratio_max": 40,
+    "drift": {
+      "labor_force_pct": 0.50,
+      "population_pct": 0.25,
+      "median_age_pct": 0.15,
+      "income_home_pct": 0.40,
+      "rate_pct_points": 15,
+      "school_count_pct": 0.50,
+      "school_ratio_pct": 0.75,
+      "annual_rate_points": 2.0
+    }
+  }
+}

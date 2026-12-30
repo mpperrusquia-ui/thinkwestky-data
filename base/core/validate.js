@@ -1,0 +1,267 @@
+// Data validation, period parsing/comparison, and dated one-time drift overrides. Zero dependencies.
+
+import { existsSync, readFileSync } from 'node:fs';
+import { DEFAULT_VALIDATION } from './config.js';
+import { round } from './http.js';
+
+export const VALID_PERIOD_TYPES = new Set(['month', 'year', 'year_range', 'school_year']);
+
+// Parse a period into { type, sortKey }. Uses explicit period_type first; falls back
+// to dataset/unit/pattern only for pre-3A data.json snapshots that predate period_type.
+export function parsePeriod(period, { periodType, dataset, unit } = {}) {
+  const s = String(period ?? '').trim();
+  if (!s) return null;
+
+  let m;
+  if (periodType) {
+    if (!VALID_PERIOD_TYPES.has(periodType)) return null;
+    if (periodType === 'school_year') {
+      m = /^(\d{4})-(\d{2})$/.exec(s);
+      if (!m) return null;
+      const start = Number(m[1]);
+      if (Number(m[2]) !== (start + 1) % 100) return null;
+      return { type: 'school_year', sortKey: [start, start + 1] };
+    }
+    if (periodType === 'year_range') {
+      m = /^(\d{4})-(\d{4})$/.exec(s);
+      if (!m) return null;
+      const start = Number(m[1]);
+      const end = Number(m[2]);
+      if (end < start) return null;
+      return { type: 'year_range', sortKey: [end, start] };
+    }
+    if (periodType === 'month') {
+      m = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(s);
+      if (!m) return null;
+      return { type: 'month', sortKey: [Number(m[1]), Number(m[2])] };
+    }
+    if (periodType === 'year') {
+      m = /^(\d{4})$/.exec(s);
+      if (!m) return null;
+      return { type: 'year', sortKey: [Number(m[1]), 0] };
+    }
+  }
+
+  // Legacy fallback for pre-3A snapshots without period_type.
+  const isSchool = dataset === 'schools' || unit === 'students' || unit === 'fte' || unit === 'ratio';
+  if (isSchool) return parsePeriod(s, { periodType: 'school_year' });
+  if (/^\d{4}-\d{4}$/.test(s)) return parsePeriod(s, { periodType: 'year_range' });
+  if (/^\d{4}-(0[1-9]|1[0-2])$/.test(s)) return parsePeriod(s, { periodType: 'month' });
+  if (/^\d{4}$/.test(s)) return parsePeriod(s, { periodType: 'year' });
+  return null;
+}
+
+export function comparePeriods(a, b, opts = {}) {
+  const pa = parsePeriod(a, { ...opts, periodType: opts.periodTypeA ?? opts.periodType });
+  const pb = parsePeriod(b, { ...opts, periodType: opts.periodTypeB ?? opts.periodType });
+  if (!pa || !pb || pa.type !== pb.type) return null;
+  for (let i = 0; i < pa.sortKey.length; i++) {
+    if (pa.sortKey[i] !== pb.sortKey[i]) return pa.sortKey[i] < pb.sortKey[i] ? -1 : 1;
+  }
+  return 0;
+}
+
+export function loadOverrides(file) {
+  if (!file || !existsSync(file)) return [];
+  const parsed = JSON.parse(readFileSync(file, 'utf8'));
+  return Array.isArray(parsed?.overrides) ? parsed.overrides : [];
+}
+
+function matchesOverride(overrides, key, m, todayUtc) {
+  return overrides.some((o) =>
+    o && o.metric === key
+    && o.period === m.period
+    && typeof o.value === 'number' && Number.isFinite(o.value) && o.value === m.value
+    && typeof o.reason === 'string' && o.reason.trim().length > 0
+    && typeof o.expires === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(o.expires) && todayUtc <= o.expires);
+}
+
+// Returns a list of problems. Any problem fails validation before writing.
+export function sanityCheck(
+  metrics,
+  previous = {},
+  { overrides = [], now = new Date(), countyKeys = null, limits = DEFAULT_VALIDATION } = {},
+) {
+  const cfg = {
+    ...DEFAULT_VALIDATION,
+    ...(limits || {}),
+    drift: { ...DEFAULT_VALIDATION.drift, ...(limits?.drift || {}) },
+  };
+  const problems = [];
+  const v = (k) => metrics[k]?.value;
+  const todayUtc = now.toISOString().slice(0, 10);
+
+  const geos = countyKeys
+    ? [...countyKeys]
+    : [...new Set(
+      Object.keys(metrics)
+        .filter((k) => !k.startsWith('schools.') && !k.startsWith('lma.') && !k.includes('.unemployment_rate_annual.'))
+        .map((k) => k.split('.')[0]),
+    )];
+
+  const checkDriftPct = (key, m, maxFrac) => {
+    const prior = previous[key]?.value;
+    if (!(typeof prior === 'number' && prior > 0)) return;
+    if (matchesOverride(overrides, key, m, todayUtc)) return;
+    if (Math.abs(m.value - prior) / prior > maxFrac) {
+      problems.push(`${key}: value ${m.value} is more than ${Math.round(maxFrac * 100)}% away from prior value ${prior}`);
+    }
+  };
+  const checkDriftAbs = (key, m, maxDiff, unitLabel = '') => {
+    const prior = previous[key]?.value;
+    if (!(typeof prior === 'number' && Number.isFinite(prior))) return;
+    if (matchesOverride(overrides, key, m, todayUtc)) return;
+    if (Math.abs(m.value - prior) > maxDiff) {
+      problems.push(`${key}: value ${m.value} differs by more than ${maxDiff}${unitLabel} from prior value ${prior}`);
+    }
+  };
+
+  for (const [k, m] of Object.entries(metrics)) {
+    const field = k.split('.')[1] || '';
+    const schoolField = k.startsWith('schools.') ? (k.split('.')[2] || '') : '';
+    if (typeof m.value !== 'number' || !Number.isFinite(m.value)) problems.push(`${k}: not a number (${m.value})`);
+    if (!m.period || !m.source || !m.source_url) problems.push(`${k}: missing provenance`);
+    if (m.period_type != null && !VALID_PERIOD_TYPES.has(m.period_type)) {
+      problems.push(`${k}: invalid period_type (${m.period_type})`);
+    }
+    if (m.period && !parsePeriod(m.period, { periodType: m.period_type, dataset: m.dataset, unit: m.unit })) {
+      problems.push(`${k}: invalid period (${m.period}) for type ${m.period_type || 'inferred'}`);
+    }
+    if (/unemployment_rate/.test(k) && !(m.value >= 0 && m.value <= cfg.unemployment_rate_max)) {
+      problems.push(`${k}: rate ${m.value} outside 0–${cfg.unemployment_rate_max}`);
+    }
+    if (m.unit === 'percent' && !(m.value >= 0 && m.value <= 100)) problems.push(`${k}: percent ${m.value} outside 0–100`);
+
+    // Domain limits (never skipped by overrides)
+    if (field === 'population' && !(m.value >= cfg.population_min && m.value <= cfg.population_max)) {
+      problems.push(`${k}: population ${m.value} outside ${cfg.population_min.toLocaleString('en-US')}–${cfg.population_max.toLocaleString('en-US')}`);
+    }
+    if (field === 'median_age' && !(m.value >= cfg.median_age_min && m.value <= cfg.median_age_max)) {
+      problems.push(`${k}: median_age ${m.value} outside ${cfg.median_age_min}–${cfg.median_age_max}`);
+    }
+    if (field === 'median_household_income' && !(m.value >= cfg.median_household_income_min && m.value <= cfg.median_household_income_max)) {
+      problems.push(`${k}: median_household_income ${m.value} outside $${cfg.median_household_income_min.toLocaleString('en-US')}–$${cfg.median_household_income_max.toLocaleString('en-US')}`);
+    }
+    if (field === 'per_capita_income' && !(m.value >= cfg.per_capita_income_min && m.value <= cfg.per_capita_income_max)) {
+      problems.push(`${k}: per_capita_income ${m.value} outside $${cfg.per_capita_income_min.toLocaleString('en-US')}–$${cfg.per_capita_income_max.toLocaleString('en-US')}`);
+    }
+    if (field === 'median_home_value' && !(m.value >= cfg.median_home_value_min && m.value <= cfg.median_home_value_max)) {
+      problems.push(`${k}: median_home_value ${m.value} outside $${cfg.median_home_value_min.toLocaleString('en-US')}–$${cfg.median_home_value_max.toLocaleString('en-US')}`);
+    }
+    if ((schoolField === 'enrollment' || schoolField === 'teachers_fte') && !(m.value > 0)) {
+      problems.push(`${k}: must be > 0 (${m.value})`);
+    }
+    if (schoolField === 'student_teacher_ratio' && !(m.value >= cfg.student_teacher_ratio_min && m.value <= cfg.student_teacher_ratio_max)) {
+      problems.push(`${k}: ratio ${m.value} outside ${cfg.student_teacher_ratio_min}–${cfg.student_teacher_ratio_max}`);
+    }
+
+    // Never replace a published figure with an earlier period (compared by period type)
+    const prevMetric = previous[k];
+    if (prevMetric?.period && m.period) {
+      const cmp = comparePeriods(m.period, prevMetric.period, {
+        periodTypeA: m.period_type,
+        periodTypeB: prevMetric.period_type,
+        dataset: m.dataset || prevMetric.dataset,
+        unit: m.unit || prevMetric.unit,
+      });
+      if (cmp === null) {
+        problems.push(`${k}: incompatible period format (${m.period} vs prior ${prevMetric.period})`);
+      } else if (cmp < 0) {
+        problems.push(`${k}: period ${m.period} is older than prior period ${prevMetric.period}`);
+      }
+    }
+
+    // Previous-value drift checks (skippable only with a matching, unexpired override)
+    if (typeof m.value === 'number' && Number.isFinite(m.value)) {
+      if (field === 'population') checkDriftPct(k, m, cfg.drift.population_pct);
+      else if (field === 'median_age') checkDriftPct(k, m, cfg.drift.median_age_pct);
+      else if (field === 'median_household_income' || field === 'per_capita_income' || field === 'median_home_value') checkDriftPct(k, m, cfg.drift.income_home_pct);
+      else if (field === 'poverty_rate' || field === 'pct_hs_or_higher' || field === 'pct_bachelors_or_higher') checkDriftAbs(k, m, cfg.drift.rate_pct_points, ' points');
+      else if (schoolField === 'enrollment' || schoolField === 'teachers_fte') checkDriftPct(k, m, cfg.drift.school_count_pct);
+      else if (schoolField === 'student_teacher_ratio') checkDriftPct(k, m, cfg.drift.school_ratio_pct);
+      else if (field === 'unemployment_rate_annual') checkDriftAbs(k, m, cfg.drift.annual_rate_points, ' points');
+    }
+  }
+
+  // Education attainment invariant: bachelor's or higher cannot exceed high school or higher.
+  for (const geo of geos) {
+    const hs = v(`${geo}.pct_hs_or_higher`);
+    const bach = v(`${geo}.pct_bachelors_or_higher`);
+    if (typeof hs === 'number' && typeof bach === 'number' && Number.isFinite(hs) && Number.isFinite(bach) && bach > hs) {
+      problems.push(`${geo}: pct_bachelors_or_higher (${bach}%) exceeds pct_hs_or_higher (${hs}%)`);
+    }
+  }
+
+  // School district consistency
+  const schoolKeys = new Set(Object.keys(metrics).filter((k) => k.startsWith('schools.')).map((k) => k.split('.')[1]));
+  for (const d of schoolKeys) {
+    const enr = v(`schools.${d}.enrollment`);
+    const fte = v(`schools.${d}.teachers_fte`);
+    const ratio = v(`schools.${d}.student_teacher_ratio`);
+    if (!(typeof enr === 'number' && enr > 0 && typeof fte === 'number' && fte > 0 && typeof ratio === 'number' && Number.isFinite(ratio))) {
+      problems.push(`schools.${d}: missing or non-positive enrollment/teachers/ratio`);
+    } else if (Math.abs(enr / fte - ratio) > 0.15) {
+      problems.push(`schools.${d}: student_teacher_ratio (${ratio}) does not match enrollment/teachers (${round(enr / fte, 2)})`);
+    }
+  }
+
+  // Never roll back the newest annual unemployment average year for any geography.
+  const maxAnnual = (obj) => {
+    const out = {};
+    for (const [k, m] of Object.entries(obj)) {
+      const hit = /^([^.]+)\.unemployment_rate_annual\.(\d{4})$/.exec(k);
+      if (!hit) continue;
+      const yr = Number(hit[2]);
+      if (m && yr > (out[hit[1]] ?? -Infinity)) out[hit[1]] = yr;
+    }
+    return out;
+  };
+  const nextAnnual = maxAnnual(metrics);
+  const prevAnnual = maxAnnual(previous);
+  for (const [geo, yr] of Object.entries(nextAnnual)) {
+    if (prevAnnual[geo] != null && yr < prevAnnual[geo]) {
+      problems.push(`${geo}: newest annual unemployment average ${yr} is older than prior ${prevAnnual[geo]}`);
+    }
+  }
+
+  for (const geo of [...geos, 'lma']) {
+    const keys = ['labor_force', 'unemployed', 'employed', 'unemployment_rate'].map((f) => `${geo}.${f}`);
+    if (!keys.some((k) => metrics[k] != null)) continue;
+    const lf = v(`${geo}.labor_force`);
+    const un = v(`${geo}.unemployed`);
+    const emp = v(`${geo}.employed`);
+    const rate = v(`${geo}.unemployment_rate`);
+    const requireEmp = geo !== 'lma';
+    if (!(typeof lf === 'number' && Number.isFinite(lf) && lf > 0)) {
+      problems.push(`${geo}: missing or invalid labor_force (${lf})`);
+      continue;
+    }
+    if (!(typeof un === 'number' && Number.isFinite(un) && un >= 0)) {
+      problems.push(`${geo}: missing or invalid unemployed (${un})`);
+      continue;
+    }
+    if (!(typeof rate === 'number' && Number.isFinite(rate))) {
+      problems.push(`${geo}: missing or invalid unemployment_rate (${rate})`);
+      continue;
+    }
+    if (requireEmp) {
+      if (!(typeof emp === 'number' && Number.isFinite(emp) && emp >= 0)) {
+        problems.push(`${geo}: missing or invalid employed (${emp})`);
+        continue;
+      }
+      if (emp + un !== lf) problems.push(`${geo}: employed (${emp}) + unemployed (${un}) != labor_force (${lf})`);
+      if (emp === un && emp > 0) problems.push(`${geo}: employed equals unemployed (${emp})`);
+    }
+    const calc = (un / lf) * 100;
+    const countRoundingBand = Math.max(
+      Math.abs(((un + 0.5) / Math.max(1, lf - 0.5)) * 100 - calc),
+      Math.abs((Math.max(0, un - 0.5) / (lf + 0.5)) * 100 - calc),
+    );
+    const maxRateDiff = 0.05 + countRoundingBand + 0.005;
+    if (Math.abs(calc - rate) > maxRateDiff) {
+      problems.push(`${geo}: rate ${rate}% doesn't match ${un}/${lf} (${round(calc, 2)}%, max diff ${round(maxRateDiff, 3)}%)`);
+    }
+    checkDriftPct(`${geo}.labor_force`, metrics[`${geo}.labor_force`], cfg.drift.labor_force_pct);
+  }
+  return problems;
+}
