@@ -714,10 +714,15 @@ test('C7 (L6): differing county months labeled, 44px touch targets, tap-outside 
       const closedState = document.querySelector('.tooltip').hidden;
 
       const schoolsAsof = document.querySelector('#schools .asof')?.textContent || '';
-      return { wfHeads, tocHeights, csvHeights, ctaHeights, openState, closedState, schoolsAsof };
+      const wfAsof = document.querySelector('#workforce .asof')?.textContent || '';
+      return { wfHeads, tocHeights, csvHeights, ctaHeights, openState, closedState, schoolsAsof, wfAsof };
     })()`);
     assert.ok(check.wfHeads.some((h) => h.includes('October 2026')) && check.wfHeads.some((h) => h.includes('September 2026')),
       `Expected per-county months in workforce headers: ${JSON.stringify(check.wfHeads)}`);
+    assert.ok(check.wfAsof.includes('September 2026, October 2026'),
+      `R3: expected "September 2026, October 2026" in workforce source line, got: ${check.wfAsof}`);
+    assert.ok(!check.wfAsof.includes('2026–10'),
+      `R3: second month misformatted as school year in workforce source line: ${check.wfAsof}`);
     assert.ok(check.tocHeights.every((h) => h >= 44), `TOC links under 44px: ${JSON.stringify(check.tocHeights)}`);
     assert.ok(check.csvHeights.every((h) => h >= 44), `CSV buttons under 44px: ${JSON.stringify(check.csvHeights)}`);
     assert.ok(check.ctaHeights.every((h) => h >= 44), `CTA links under 44px: ${JSON.stringify(check.ctaHeights)}`);

@@ -442,4 +442,5 @@ test('C9 (L3): app.js recognizes schools by dataset and formats 2011-12 as schoo
   const js = readFileSync(path.join(ROOT, 'assets/js/app.js'), 'utf8');
   assert.match(js, /m\.dataset\s*===\s*'schools'/, 'asOf must identify school metrics by dataset as well as unit');
   assert.match(js, /function fmtPeriod\(p,\s*isSchool\s*=\s*false\)/, 'fmtPeriod must accept isSchool guard');
+  assert.doesNotMatch(js, /\.map\(fmtPeriod\)/, 'R3: fmtPeriod must not be passed directly to .map()');
 });

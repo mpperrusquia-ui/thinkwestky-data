@@ -87,7 +87,7 @@
       if (e.school) return `${ps.map(schoolYear).join(' and ')} school year${ps.length > 1 ? 's' : ''}`;
       // A run of annual periods collapses to a range: 2020–2025.
       if (ps.length > 1 && ps.every((p) => /^\d{4}$/.test(p))) return `${ps[0]}–${ps[ps.length - 1]}`;
-      return ps.map(fmtPeriod).join(', ');
+      return ps.map((p) => fmtPeriod(p)).join(', ');
     };
     const parts = [...seen.values()].map((e) => {
       const href = safeUrl(e.url);
