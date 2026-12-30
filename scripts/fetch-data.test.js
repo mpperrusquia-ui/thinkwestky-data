@@ -1469,3 +1469,44 @@ test('3A workflows: pages.yml build step runs locally in a separate clone and pu
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('S1: refresh.yml fetch step accepts only exit codes 0 and 2 (rejects 1, 134, 137) and guards commit step', () => {
+  const yml = readFileSync(new URL('../.github/workflows/refresh.yml', import.meta.url), 'utf8');
+  const fetchStart = yml.indexOf('- name: Fetch federal data');
+  const commitStart = yml.indexOf('- name: Commit updated data');
+  assert.ok(fetchStart > 0 && commitStart > fetchStart);
+  const fetchBlock = yml.slice(fetchStart, commitStart);
+  const commitBlock = yml.slice(commitStart, yml.indexOf('- name: Scrub refresh log'));
+  const runMatch = fetchBlock.match(/run:\s*\|\n([\s\S]+)$/);
+  assert.ok(runMatch, 'Expected multiline run block in Fetch federal data step');
+  const script = runMatch[1].replace(/^ {10}/gm, '');
+
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'twky-s1-'));
+  try {
+    const binDir = path.join(dir, 'bin');
+    mkdirSync(binDir);
+    writeFileSync(path.join(binDir, 'node'), '#!/usr/bin/env bash\nexit "${FAKE_EXIT:-0}"\n', { mode: 0o755 });
+    const outFile = path.join(dir, 'gh-out.txt');
+    for (const [code, expectPass] of [[0, true], [2, true], [1, false], [134, false], [137, false]]) {
+      writeFileSync(outFile, '');
+      const res = spawnSync('bash', ['-euo', 'pipefail', '-c', script], {
+        cwd: dir,
+        encoding: 'utf8',
+        env: {
+          PATH: `${binDir}:${process.env.PATH}`,
+          GITHUB_OUTPUT: outFile,
+          FAKE_EXIT: String(code),
+        },
+      });
+      if (expectPass) {
+        assert.equal(res.status, 0, `Exit code ${code} must be accepted by fetch step (got status ${res.status})`);
+      } else {
+        assert.notEqual(res.status, 0, `Exit code ${code} must fail fetch step, not pass!`);
+      }
+      assert.match(readFileSync(outFile, 'utf8'), new RegExp(`code=${code}\\b`));
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  assert.match(commitBlock, /if:\s*steps\.fetch\.outcome\s*==\s*'success'/, 'Commit step must require steps.fetch.outcome == success');
+});

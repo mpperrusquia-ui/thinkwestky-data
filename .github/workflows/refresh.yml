@@ -48,14 +48,14 @@ jobs:
           code=${PIPESTATUS[0]}
           set -e
           echo "code=$code" >> "$GITHUB_OUTPUT"
-          if [ "$code" -eq 1 ]; then
-            exit 1
-          fi
+          # Accept only 0 (all fresh) or 2 (partial, stale kept). Any other code fails the step.
+          [ "$code" -eq 0 ] || [ "$code" -eq 2 ]
 
       # Commit and push builds/fulton-hickman/data/data.json (including last_checked updates),
       # rebasing onto origin/main with retries on push rejection. Never force-pushes; fails cleanly on conflict.
       - name: Commit updated data
         id: commit
+        if: steps.fetch.outcome == 'success'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
