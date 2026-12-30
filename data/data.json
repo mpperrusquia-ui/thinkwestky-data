@@ -1,5 +1,6 @@
 {
   "generated": "2026-12-05T19:54:44Z",
+  "last_checked": "2026-12-30T07:05:09Z",
   "metrics": {
     "fulton.employed": {
       "value": 2427,
@@ -28,7 +29,7 @@
       "unit": "years",
       "period": "2020-2024",
       "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
-      "source_url": "https://api.census.gov/data/2024/acs/acs5",
+      "source_url": "https://www.census.gov/programs-surveys/acs",
       "stale": false,
       "dataset": "census",
       "series": "B01002_001E"
@@ -38,7 +39,7 @@
       "unit": "dollars",
       "period": "2020-2024",
       "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
-      "source_url": "https://api.census.gov/data/2024/acs/acs5",
+      "source_url": "https://www.census.gov/programs-surveys/acs",
       "stale": false,
       "dataset": "census",
       "series": "B25077_001E"
@@ -48,7 +49,7 @@
       "unit": "dollars",
       "period": "2020-2024",
       "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
-      "source_url": "https://api.census.gov/data/2024/acs/acs5",
+      "source_url": "https://www.census.gov/programs-surveys/acs",
       "stale": false,
       "dataset": "census",
       "series": "B19013_001E"
@@ -58,7 +59,7 @@
       "unit": "percent",
       "period": "2020-2024",
       "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
-      "source_url": "https://api.census.gov/data/2024/acs/acs5",
+      "source_url": "https://www.census.gov/programs-surveys/acs",
       "stale": false,
       "dataset": "census",
       "series": "S1501_C02_015E"
@@ -68,7 +69,7 @@
       "unit": "percent",
       "period": "2020-2024",
       "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
-      "source_url": "https://api.census.gov/data/2024/acs/acs5",
+      "source_url": "https://www.census.gov/programs-surveys/acs",
       "stale": false,
       "dataset": "census",
       "series": "S1501_C02_014E"
@@ -78,7 +79,7 @@
       "unit": "dollars",
       "period": "2020-2024",
       "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
-      "source_url": "https://api.census.gov/data/2024/acs/acs5",
+      "source_url": "https://www.census.gov/programs-surveys/acs",
       "stale": false,
       "dataset": "census",
       "series": "B19301_001E"
@@ -88,7 +89,7 @@
       "unit": "persons",
       "period": "2020-2024",
       "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
-      "source_url": "https://api.census.gov/data/2024/acs/acs5",
+      "source_url": "https://www.census.gov/programs-surveys/acs",
       "stale": false,
       "dataset": "census",
       "series": "B01003_001E"
@@ -98,7 +99,7 @@
       "unit": "percent",
       "period": "2020-2024",
       "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
-      "source_url": "https://api.census.gov/data/2024/acs/acs5",
+      "source_url": "https://www.census.gov/programs-surveys/acs",
       "stale": false,
       "dataset": "census",
       "series": "B17001_002E / B17001_001E"
@@ -212,7 +213,7 @@
       "unit": "years",
       "period": "2020-2024",
       "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
-      "source_url": "https://api.census.gov/data/2024/acs/acs5",
+      "source_url": "https://www.census.gov/programs-surveys/acs",
       "stale": false,
       "dataset": "census",
       "series": "B01002_001E"
@@ -222,7 +223,7 @@
       "unit": "dollars",
       "period": "2020-2024",
       "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
-      "source_url": "https://api.census.gov/data/2024/acs/acs5",
+      "source_url": "https://www.census.gov/programs-surveys/acs",
       "stale": false,
       "dataset": "census",
       "series": "B25077_001E"
@@ -232,7 +233,7 @@
       "unit": "dollars",
       "period": "2020-2024",
       "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
-      "source_url": "https://api.census.gov/data/2024/acs/acs5",
+      "source_url": "https://www.census.gov/programs-surveys/acs",
       "stale": false,
       "dataset": "census",
       "series": "B19013_001E"
@@ -242,7 +243,7 @@
       "unit": "percent",
       "period": "2020-2024",
       "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
-      "source_url": "https://api.census.gov/data/2024/acs/acs5",
+      "source_url": "https://www.census.gov/programs-surveys/acs",
       "stale": false,
       "dataset": "census",
       "series": "S1501_C02_015E"
@@ -252,7 +253,7 @@
       "unit": "percent",
       "period": "2020-2024",
       "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
-      "source_url": "https://api.census.gov/data/2024/acs/acs5",
+      "source_url": "https://www.census.gov/programs-surveys/acs",
       "stale": false,
       "dataset": "census",
       "series": "S1501_C02_014E"
@@ -262,7 +263,7 @@
       "unit": "dollars",
       "period": "2020-2024",
       "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
-      "source_url": "https://api.census.gov/data/2024/acs/acs5",
+      "source_url": "https://www.census.gov/programs-surveys/acs",
       "stale": false,
       "dataset": "census",
       "series": "B19301_001E"
@@ -272,7 +273,7 @@
       "unit": "persons",
       "period": "2020-2024",
       "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
-      "source_url": "https://api.census.gov/data/2024/acs/acs5",
+      "source_url": "https://www.census.gov/programs-surveys/acs",
       "stale": false,
       "dataset": "census",
       "series": "B01003_001E"
@@ -282,7 +283,7 @@
       "unit": "percent",
       "period": "2020-2024",
       "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
-      "source_url": "https://api.census.gov/data/2024/acs/acs5",
+      "source_url": "https://www.census.gov/programs-surveys/acs",
       "stale": false,
       "dataset": "census",
       "series": "B17001_002E / B17001_001E"
