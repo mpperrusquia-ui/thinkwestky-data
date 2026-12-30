@@ -69,8 +69,8 @@ a:hover { color: var(--red-ink); }
   font: 600 .95rem/1 var(--font-head);
   text-decoration: none; cursor: pointer;
 }
-.btn-contact { background: var(--red); color: #fff; }
-.btn-contact:hover { background: var(--red-ink); color: #fff; }
+.btn-contact { background: var(--red-ink); color: #fff; }
+.btn-contact:hover { background: #a11822; color: #fff; }
 
 /* ------------------------------------------------------------ intro + toc */
 
@@ -128,6 +128,7 @@ section[hidden] { display: none; }
 }
 .cta p { margin: 0 0 10px; }
 .cta a { color: #fff; font-weight: 700; }
+.cta :focus-visible { outline-color: #fff; }
 .cta-links { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 0 !important; }
 
 /* ------------------------------------------------------------ tables */

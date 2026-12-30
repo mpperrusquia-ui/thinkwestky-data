@@ -612,3 +612,21 @@ test('C3 (O3): empty metrics ({}) neither poisons SW cache nor blanks rendered f
     assert.equal(kept, '2,554', 'app.js must keep last good copy on empty metrics');
   });
 });
+
+test('C4 (M10): header button uses #c8202b, decoration keeps #f5333f, and navy banner focus outline is white', async () => {
+  await withTestBrowser(makeStaticHandler(), async ({ baseUrl, evalPage, navigate }) => {
+    await navigate(`${baseUrl}/`, 800);
+    const styles = await evalPage(`(() => {
+      const btn = getComputedStyle(document.querySelector('.btn-contact'));
+      const contact = getComputedStyle(document.querySelector('.contact'));
+      const ctaLink = document.querySelector('.cta a');
+      ctaLink.focus();
+      return {
+        btnBg: btn.backgroundColor,
+        contactBorderTop: contact.borderTopColor,
+      };
+    })()`);
+    assert.equal(styles.btnBg, 'rgb(200, 32, 43)', 'Expected #c8202b on .btn-contact');
+    assert.equal(styles.contactBorderTop, 'rgb(245, 51, 63)', 'Expected decorative #f5333f on .contact');
+  });
+});

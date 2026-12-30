@@ -417,3 +417,11 @@ test('C3 (O3): sw.js rejects empty metrics ({}) in install and staleWhileRevalid
   const dataCache = await swEmptyInstall.caches.open('thinkwestky-thinkwestky-data-data');
   assert.equal(await dataCache.match(`${scope}data/data.json`), undefined, 'Install must not cache empty metrics');
 });
+
+test('C4 (M10): style.css uses darker red for .btn-contact, keeps brand red for decoration, and uses white focus outline in .cta', () => {
+  const css = readFileSync(path.join(ROOT, 'assets/css/style.css'), 'utf8');
+  assert.match(css, /--red:\s*#f5333f;/, 'Must keep #f5333f for decoration');
+  assert.match(css, /--red-ink:\s*#c8202b;/, 'Must keep #c8202b token');
+  assert.match(css, /\.btn-contact\s*\{[^}]*background:\s*var\(--red-ink\)/, '.btn-contact must use var(--red-ink)');
+  assert.match(css, /\.cta\s+:focus-visible\s*\{[^}]*outline-color:\s*#fff/, '.cta focus-visible must use white outline');
+});
