@@ -490,3 +490,85 @@ test('A3 (M6): blank, whitespace, or null never becomes 0 and BLS accepts only M
   ];
   assert.throws(() => buildCensusMetrics(2024, vars, baseRows, subjWhitespace), /no usable value/);
 });
+
+test('A4 (M3): blocks NaN/missing labor parts, enforces Census/school limits and drift, allows Fulton Independent real drop, and honors overrides safely', () => {
+  const dec = JSON.parse(readFileSync(new URL('./fixtures/data-2026-12-05.json', import.meta.url), 'utf8')).metrics;
+
+  // 1. Zero labor_force / missing labor parts must never bypass checks via NaN
+  const zeroLma = {
+    'lma.labor_force': { value: 0, unit: 'persons', period: '2026-10', source: 'BLS', source_url: 'https://www.bls.gov/lau/', stale: false, dataset: 'bls_lma' },
+    'lma.unemployed': { value: 0, unit: 'persons', period: '2026-10', source: 'BLS', source_url: 'https://www.bls.gov/lau/', stale: false, dataset: 'bls_lma' },
+    'lma.unemployment_rate': { value: 5.0, unit: 'percent', period: '2026-10', source: 'BLS', source_url: 'https://www.bls.gov/lau/', stale: false, dataset: 'bls_lma' },
+  };
+  assert.ok(sanityCheck(zeroLma).length > 0, 'Zero-LF LMA must fail');
+
+  const partialCounty = {
+    'fulton.labor_force': { value: 2500, unit: 'persons', period: '2026-10', source: 'BLS', source_url: 'https://www.bls.gov/lau/', stale: false, dataset: 'bls' },
+  };
+  assert.ok(sanityCheck(partialCounty).length > 0, 'Missing employed/unemployed/rate must fail');
+
+  // 2. Absurd Census values & bachelor's > high school & negative schools rejected
+  const bad = structuredClone(dec);
+  bad['fulton.population'].value = 64;
+  bad['fulton.median_household_income'].value = 3;
+  bad['fulton.median_age'].value = 999;
+  bad['fulton.pct_hs_or_higher'].value = 10;
+  bad['fulton.pct_bachelors_or_higher'].value = 90;
+  bad['schools.fulton_county.enrollment'].value = -50;
+  bad['schools.fulton_county.teachers_fte'].value = -5;
+  const badProblems = sanityCheck(bad, dec);
+  assert.ok(badProblems.some((p) => p.includes('fulton.population')));
+  assert.ok(badProblems.some((p) => p.includes('fulton.median_household_income')));
+  assert.ok(badProblems.some((p) => p.includes('fulton.median_age')));
+  assert.ok(badProblems.some((p) => p.includes('pct_bachelors_or_higher')));
+  assert.ok(badProblems.some((p) => p.includes('schools.fulton_county.enrollment')));
+
+  // 3. Real Fulton Independent 2023-24 -> 2024-25 drop (teachers 29 -> 18, ratio 10.1 -> 16.3) must pass
+  const prev2324 = {
+    ...buildSchoolMetrics('fulton_independent', { year: 2023, enrollment: 293, teachers_total_fte: 29 }),
+  };
+  const next2425 = {
+    ...buildSchoolMetrics('fulton_independent', { year: 2024, enrollment: 293, teachers_total_fte: 18 }),
+  };
+  assert.deepEqual(sanityCheck(next2425, prev2324), []);
+
+  // 4. Overrides: skips ONLY previous-value drift when exact metric/period/value matches and not expired
+  const bigPopJump = structuredClone(dec);
+  bigPopJump['fulton.population'].value = 9000;
+  bigPopJump['fulton.population'].period = '2021-2025';
+  assert.ok(sanityCheck(bigPopJump, dec).some((p) => p.includes('fulton.population')));
+
+  const validOverride = [{
+    metric: 'fulton.population',
+    period: '2021-2025',
+    value: 9000,
+    reason: 'Confirmed boundary annexation',
+    expires: '2027-06-01',
+  }];
+  assert.deepEqual(sanityCheck(bigPopJump, dec, { overrides: validOverride, now: new Date('2027-01-15T00:00:00Z') }), []);
+
+  // Expired override must NOT bypass
+  assert.ok(sanityCheck(bigPopJump, dec, { overrides: validOverride, now: new Date('2027-06-02T00:00:00Z') }).length > 0);
+  // Wrong value override must NOT bypass
+  assert.ok(sanityCheck(bigPopJump, dec, {
+    overrides: [{ ...validOverride[0], value: 9001 }],
+    now: new Date('2027-01-15T00:00:00Z'),
+  }).length > 0);
+  // Override can NEVER bypass a range or consistency check (e.g. median_household_income = $3)
+  const badIncome = structuredClone(dec);
+  badIncome['fulton.median_household_income'].value = 3;
+  assert.ok(sanityCheck(badIncome, dec, {
+    overrides: [{
+      metric: 'fulton.median_household_income',
+      period: '2020-2024',
+      value: 3,
+      reason: 'Should not bypass floor',
+      expires: '2027-12-31',
+    }],
+    now: new Date('2027-01-15T00:00:00Z'),
+  }).length > 0);
+
+  // config/validation-overrides.json exists and is empty by default
+  const cfg = JSON.parse(readFileSync(new URL('../config/validation-overrides.json', import.meta.url), 'utf8'));
+  assert.deepEqual(cfg.overrides, []);
+});

@@ -1,0 +1,4 @@
+{
+  "_comment": "One-time overrides for legitimate large changes that would otherwise trip previous-value comparison checks. Each entry requires: metric, period, value (exact expected number), reason, and expires (YYYY-MM-DD). Skips ONLY the comparison with the previous value, never range, consistency, or period checks.",
+  "overrides": []
+}

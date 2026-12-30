@@ -19,6 +19,7 @@ import path from 'node:path';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DATA_FILE = path.join(ROOT, 'data', 'data.json');
 const LMA_FILE = path.join(ROOT, 'config', 'labor-market-area.json');
+const OVERRIDES_FILE = path.join(ROOT, 'config', 'validation-overrides.json');
 
 export const COUNTIES = {
   fulton: { name: 'Fulton County', fips: '21075' },
@@ -412,17 +413,79 @@ export function comparePeriods(a, b, meta = {}) {
   return pa.sortKey[1] - pb.sortKey[1];
 }
 
-// Returns a list of problems. Any problem fails the run before writing.
-export function sanityCheck(metrics, previous = {}) {
+export function loadOverrides(file = OVERRIDES_FILE) {
+  if (!existsSync(file)) return [];
+  const parsed = JSON.parse(readFileSync(file, 'utf8'));
+  return Array.isArray(parsed?.overrides) ? parsed.overrides : [];
+}
+
+function matchesOverride(overrides, key, m, todayUtc) {
+  return overrides.some((o) =>
+    o && o.metric === key
+    && o.period === m.period
+    && typeof o.value === 'number' && Number.isFinite(o.value) && o.value === m.value
+    && typeof o.reason === 'string' && o.reason.trim().length > 0
+    && typeof o.expires === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(o.expires) && todayUtc <= o.expires);
+}
+
+// Returns a list of problems. Any problem fails validation before writing.
+export function sanityCheck(metrics, previous = {}, { overrides = [], now = new Date() } = {}) {
   const problems = [];
   const v = (k) => metrics[k]?.value;
+  const todayUtc = now.toISOString().slice(0, 10);
+
+  const checkDriftPct = (key, m, maxFrac) => {
+    const prior = previous[key]?.value;
+    if (!(typeof prior === 'number' && prior > 0)) return;
+    if (matchesOverride(overrides, key, m, todayUtc)) return;
+    if (Math.abs(m.value - prior) / prior > maxFrac) {
+      problems.push(`${key}: value ${m.value} is more than ${Math.round(maxFrac * 100)}% away from prior value ${prior}`);
+    }
+  };
+  const checkDriftAbs = (key, m, maxDiff, unitLabel = '') => {
+    const prior = previous[key]?.value;
+    if (!(typeof prior === 'number' && Number.isFinite(prior))) return;
+    if (matchesOverride(overrides, key, m, todayUtc)) return;
+    if (Math.abs(m.value - prior) > maxDiff) {
+      problems.push(`${key}: value ${m.value} differs by more than ${maxDiff}${unitLabel} from prior value ${prior}`);
+    }
+  };
+
   for (const [k, m] of Object.entries(metrics)) {
+    const field = k.split('.')[1] || '';
+    const schoolField = k.startsWith('schools.') ? (k.split('.')[2] || '') : '';
     if (typeof m.value !== 'number' || !Number.isFinite(m.value)) problems.push(`${k}: not a number (${m.value})`);
     if (!m.period || !m.source || !m.source_url) problems.push(`${k}: missing provenance`);
     if (/unemployment_rate/.test(k) && !(m.value >= 0 && m.value <= 30)) problems.push(`${k}: rate ${m.value} outside 0–30`);
-    if (/^(population|median|per_capita)/.test(k.split('.')[1] || '') && !(m.value > 0)) problems.push(`${k}: must be positive (${m.value})`);
     if (m.unit === 'percent' && !(m.value >= 0 && m.value <= 100)) problems.push(`${k}: percent ${m.value} outside 0–100`);
-    if (/student_teacher_ratio/.test(k) && !(m.value >= 3 && m.value <= 40)) problems.push(`${k}: ratio ${m.value} outside 3–40`);
+
+    // Domain limits (never skipped by overrides)
+    if (field === 'population' && !(m.value >= 50 && m.value <= 50_000_000)) {
+      problems.push(`${k}: population ${m.value} outside 50–50,000,000`);
+    }
+    if (field === 'median_age' && !(m.value >= 15 && m.value <= 75)) {
+      problems.push(`${k}: median age ${m.value} outside 15–75`);
+    }
+    if (field === 'median_household_income' && !(m.value >= 10_000 && m.value <= 500_000)) {
+      problems.push(`${k}: median household income ${m.value} outside $10,000–$500,000`);
+    }
+    if (field === 'per_capita_income' && !(m.value >= 5_000 && m.value <= 300_000)) {
+      problems.push(`${k}: per capita income ${m.value} outside $5,000–$300,000`);
+    }
+    if (field === 'median_home_value' && !(m.value >= 15_000 && m.value <= 5_000_000)) {
+      problems.push(`${k}: median home value ${m.value} outside $15,000–$5,000,000`);
+    }
+    if (schoolField === 'enrollment' && !(m.value > 0 && m.value <= 2_000_000)) {
+      problems.push(`${k}: enrollment ${m.value} outside 1–2,000,000`);
+    }
+    if (schoolField === 'teachers_fte' && !(m.value > 0 && m.value <= 200_000)) {
+      problems.push(`${k}: teachers FTE ${m.value} outside 0–200,000`);
+    }
+    if (/student_teacher_ratio/.test(k) && !(m.value >= 3 && m.value <= 40)) {
+      problems.push(`${k}: ratio ${m.value} outside 3–40`);
+    }
+
+    // Previous-period check (never skipped by overrides)
     const prevMetric = previous[k];
     if (prevMetric?.period && m.period) {
       const cmp = comparePeriods(m.period, prevMetric.period, {
@@ -435,7 +498,41 @@ export function sanityCheck(metrics, previous = {}) {
         problems.push(`${k}: period ${m.period} is older than prior period ${prevMetric.period}`);
       }
     }
+
+    // Previous-value drift checks (skippable only with a matching, unexpired override)
+    if (typeof m.value === 'number' && Number.isFinite(m.value)) {
+      if (field === 'population') checkDriftPct(k, m, 0.25);
+      else if (field === 'median_age') checkDriftPct(k, m, 0.15);
+      else if (field === 'median_household_income' || field === 'per_capita_income' || field === 'median_home_value') checkDriftPct(k, m, 0.40);
+      else if (field === 'poverty_rate' || field === 'pct_hs_or_higher' || field === 'pct_bachelors_or_higher') checkDriftAbs(k, m, 15, ' points');
+      else if (schoolField === 'enrollment' || schoolField === 'teachers_fte') checkDriftPct(k, m, 0.50);
+      else if (schoolField === 'student_teacher_ratio') checkDriftPct(k, m, 0.75);
+      else if (field === 'unemployment_rate_annual') checkDriftAbs(k, m, 2.0, ' points');
+    }
   }
+
+  // Education attainment invariant: bachelor's or higher cannot exceed high school or higher.
+  for (const geo of Object.keys(COUNTIES)) {
+    const hs = v(`${geo}.pct_hs_or_higher`);
+    const bach = v(`${geo}.pct_bachelors_or_higher`);
+    if (typeof hs === 'number' && typeof bach === 'number' && Number.isFinite(hs) && Number.isFinite(bach) && bach > hs) {
+      problems.push(`${geo}: pct_bachelors_or_higher (${bach}%) exceeds pct_hs_or_higher (${hs}%)`);
+    }
+  }
+
+  // School district consistency: if any school metric is present for a district, all three must be consistent.
+  const schoolKeys = new Set(Object.keys(metrics).filter((k) => k.startsWith('schools.')).map((k) => k.split('.')[1]));
+  for (const d of schoolKeys) {
+    const enr = v(`schools.${d}.enrollment`);
+    const fte = v(`schools.${d}.teachers_fte`);
+    const ratio = v(`schools.${d}.student_teacher_ratio`);
+    if (!(typeof enr === 'number' && enr > 0 && typeof fte === 'number' && fte > 0 && typeof ratio === 'number' && Number.isFinite(ratio))) {
+      problems.push(`schools.${d}: missing or non-positive enrollment/teachers/ratio`);
+    } else if (Math.abs(enr / fte - ratio) > 0.15) {
+      problems.push(`schools.${d}: student_teacher_ratio (${ratio}) does not match enrollment/teachers (${round(enr / fte, 2)})`);
+    }
+  }
+
   // Never roll back the newest annual unemployment average year for any geography.
   const maxAnnual = (obj) => {
     const out = {};
@@ -454,25 +551,47 @@ export function sanityCheck(metrics, previous = {}) {
       problems.push(`${geo}: newest annual unemployment average ${yr} is older than prior ${prevAnnual[geo]}`);
     }
   }
+
   for (const geo of [...Object.keys(COUNTIES), 'lma']) {
+    const keys = ['labor_force', 'unemployed', 'employed', 'unemployment_rate'].map((f) => `${geo}.${f}`);
+    if (!keys.some((k) => metrics[k] != null)) continue;
     const lf = v(`${geo}.labor_force`);
-    if (lf == null) continue;
     const un = v(`${geo}.unemployed`);
     const emp = v(`${geo}.employed`);
-    if (emp != null && emp + un !== lf) {
+    const rate = v(`${geo}.unemployment_rate`);
+    const requireEmp = geo !== 'lma';
+    if (!(typeof lf === 'number' && Number.isFinite(lf) && lf > 0)) {
+      problems.push(`${geo}: labor_force must be a positive number (${lf})`);
+      continue;
+    }
+    if (!(typeof un === 'number' && Number.isFinite(un) && un >= 0)) {
+      problems.push(`${geo}: unemployed missing or invalid (${un})`);
+      continue;
+    }
+    if (requireEmp && !(typeof emp === 'number' && Number.isFinite(emp) && emp >= 0)) {
+      problems.push(`${geo}: employed missing or invalid (${emp})`);
+      continue;
+    }
+    if (!(typeof rate === 'number' && Number.isFinite(rate) && rate >= 0)) {
+      problems.push(`${geo}: unemployment_rate missing or invalid (${rate})`);
+      continue;
+    }
+    if (requireEmp && emp + un !== lf) {
       problems.push(`${geo}: employed (${emp}) + unemployed (${un}) = ${emp + un}, not labor force (${lf})`);
     }
-    if (emp != null && emp === un) problems.push(`${geo}: employed equals unemployed (${emp})`);
-    const rate = v(`${geo}.unemployment_rate`);
+    if (!requireEmp && un > lf) {
+      problems.push(`${geo}: unemployed (${un}) exceeds labor force (${lf})`);
+    }
+    if (requireEmp && emp === un) problems.push(`${geo}: employed equals unemployed (${emp})`);
     // Published counts are rounded to integers (±0.5) and rates to 0.1% (±0.05);
     // derive tolerance from worst-case rounding of unrounded counts.
     const maxRate = lf > 0.5 ? ((un + 0.5) / (lf - 0.5)) * 100 + 0.055 : Infinity;
-    const minRate = lf > 0 ? (Math.max(0, un - 0.5) / (lf + 0.5)) * 100 - 0.055 : -Infinity;
-    if (rate < minRate || rate > maxRate) {
+    const minRate = (Math.max(0, un - 0.5) / (lf + 0.5)) * 100 - 0.055;
+    if (!Number.isFinite(rate) || rate < minRate || rate > maxRate) {
       problems.push(`${geo}: published rate ${rate} does not match unemployed/labor force (${round((un / lf) * 100, 2)})`);
     }
     const prior = previous[`${geo}.labor_force`]?.value;
-    if (prior && Math.abs(lf - prior) / prior > 0.5) {
+    if (prior && !matchesOverride(overrides, `${geo}.labor_force`, metrics[`${geo}.labor_force`], todayUtc) && Math.abs(lf - prior) / prior > 0.5) {
       problems.push(`${geo}: labor force ${lf} is more than 50% away from prior value ${prior}`);
     }
   }
@@ -545,7 +664,8 @@ async function main() {
   // Drop LMA figures entirely if the area is not (or no longer) confirmed.
   if (!lmaEnabled) for (const k of Object.keys(metrics)) if (k.startsWith('lma.')) delete metrics[k];
 
-  const problems = sanityCheck(fresh, previous);
+  const overrides = loadOverrides();
+  const problems = sanityCheck(fresh, previous, { overrides });
   if (problems.length) {
     console.error('\nSanity check failed. data.json was NOT written:');
     for (const p of problems) console.error(`  - ${p}`);
