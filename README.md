@@ -64,11 +64,14 @@ Urban/NCES                                                     │
 | `data/data.json` | **Generated. Don't edit by hand.** Every number the page shows |
 | `data/sites.json` | Hand-maintained industrial site details, kept for the future site-profile phase. Not shown on the page yet |
 | `config/labor-market-area.json` | County list for the regional labor market area (see below) |
-| `scripts/fetch-data.js` | The monthly data pull |
-| `scripts/fetch-data.test.js` | Tests for the checks (`npm test`) |
+| `config/validation-overrides.json` | One-time overrides for legitimate large changes (empty by default) |
+| `scripts/fetch-data.js` | The monthly data pull and per-source validation |
+| `scripts/fetch-data.test.js`, `sw.test.js` | Unit and service worker tests (`npm run test:unit`, no Chrome or keys needed) |
+| `scripts/browser.test.js` | Real-browser tests (`npm run test:browser`, requires Google Chrome, no keys) |
+| `scripts/fixtures/data-2026-12-05.json` | Recorded December 2026 snapshot used by exact-value and browser tests |
 | `scripts/make-icons.js` | Regenerates the app icons |
-| `.github/workflows/refresh.yml` | The monthly schedule |
-| `.github/workflows/pages.yml` | Publishes the site to GitHub Pages on every change |
+| `.github/workflows/refresh.yml` | Monthly schedule: unit tests, fetch, rebase-push, publish, and separate alert job |
+| `.github/workflows/pages.yml` | Publishes only the public site and `data/data.json` to GitHub Pages |
 | `docs/ThinkWestKYupdate.md` | Full project documentation |
 | `sw.js`, `manifest.webmanifest` | Offline and install support |
 
@@ -99,19 +102,38 @@ GitHub → **Actions** → **Refresh data** → **Run workflow**.
 
 What it does:
 
-1. Fetches every source.
-2. If a source fails, it **keeps that source's previous values and marks them
-   stale**. The page shows those with a yellow **Not updated** tag. It never
-   writes a blank, a zero, or a guess.
-3. Checks the numbers before saving. It fails the run if:
-   - an unemployment rate is outside 0–30%
-   - a county's labor force moved more than 50% from last month
-   - employed + unemployed doesn't equal labor force, or employed equals unemployed
-   - the published rate doesn't match unemployed ÷ labor force
-   - a Census variable code no longer means what we expect
-4. Commits `data/data.json` only if something changed.
-5. On any problem, opens a GitHub issue labeled `refresh-failure`, or adds a
-   comment to the open one.
+1. Runs the unit tests (`npm run test:unit`, no Chrome required).
+2. Fetches and validates **each source independently** (`bls`, `census`, `schools`, and `bls_lma` when enabled).
+3. If a source fails to download **or** fails its sanity checks, **only that source** keeps its previous values marked `stale: true` (shown with a yellow **Not updated** tag). Healthy sources still publish and the script exits `2`. It exits `1` (writing nothing) only for a missing API key or when no valid metrics can be written.
+4. Checks the numbers before accepting each source:
+   - values are finite with full provenance; blank, whitespace, or `null` never becomes `0`
+   - never replaces a published figure with an older period (across BLS, Census, and schools)
+   - unemployment rates are 0–30%; published rate matches `unemployed ÷ labor_force` within count-rounding bounds; `employed + unemployed === labor_force`; `employed !== unemployed`
+   - Census domain bounds, `pct_bachelors_or_higher <= pct_hs_or_higher`, and school bounds/ratio consistency
+   - previous-value change limits across BLS, Census, and schools (overrideable once via `config/validation-overrides.json`)
+5. Writes top-level `last_checked` on every completed run (`exit 0` or `2`), while keeping `generated` for when figures actually changed. Rebases onto `origin/main` before pushing (up to 3 retries, never force-pushing; fails cleanly on a `data.json` conflict) and triggers `pages.yml`.
+6. A separate `alert` job opens or updates one GitHub issue labeled `refresh-failure` whenever either `refresh` or `deploy` ends in anything other than `success` or `skipped` (including timeouts/cancellations), or when any source is stale (`code == 2`), using a redacted log tail.
+7. If `last_checked` (or `generated` when absent) is over 45 days old, the page shows a plain notice so visitors know the data may be out of date (online or offline).
+
+### Validation overrides (`config/validation-overrides.json`)
+
+If a legitimate real-world jump trips a previous-value comparison check, add a dated one-time entry to `config/validation-overrides.json` (empty by default):
+
+```json
+{
+  "overrides": [
+    {
+      "metric": "fulton.population",
+      "period": "2021-2025",
+      "value": 9000,
+      "reason": "Confirmed boundary change",
+      "expires": "2027-06-01"
+    }
+  ]
+}
+```
+
+An override skips **only** the previous-value comparison check for that exact `metric`, `period`, and `value` before `expires` (YYYY-MM-DD). It never bypasses range, consistency, or older-period checks.
 
 ### When the refresh fails
 
@@ -126,7 +148,7 @@ tab. GitHub also emails repo watchers. The issue links to the run log.
 | `Census: ... no longer means ...` or `expected one S1501 variable` | Census renumbered or relabeled a variable in a new vintage | Update the matching entry in `CENSUS_VARS` in `scripts/fetch-data.js`. Look up the new code in `https://api.census.gov/data/<year>/acs/acs5/variables.json` (or `/subject/variables.json`) |
 | `Series does not exist` | BLS changed a series ID (rare) | Check the ID at [data.bls.gov](https://data.bls.gov/dataQuery/find) |
 | `Schools: ...` or timeouts on `educationdata.urban.org` | The Urban Institute API is slow or down | Usually fine on re-run. If the API is retired, see "If the schools API goes away" |
-| `Sanity check failed` | A number looked wrong | Read the listed problem. Don't loosen the check without understanding why it tripped |
+| `FAILED <source> validation: ...` | A number failed a sanity or period check | Read the listed problem; healthy sources still published and only the failing source went stale. If a large change is legitimate, add a dated entry in `config/validation-overrides.json` rather than loosening limits |
 
 Once the fix is in, run the workflow manually and close the issue.
 
@@ -136,6 +158,8 @@ run instead of publishing something that looks plausible.
 ---
 
 ## Rotating an API key
+
+**Annual BLS renewal:** BLS requires API key registrations to be renewed at least once a year. Set an annual reminder to re-register and update `BLS_API_KEY`.
 
 1. Register for a new key (links in the accounts table). The key arrives by email.
 2. GitHub → repo → **Settings** → **Secrets and variables** → **Actions**.
@@ -159,7 +183,7 @@ Keys are never stored in the code. For running locally, copy `.env.example` to
 2. **Show it:** add a row in the matching `render…` function in `assets/js/app.js`.
    Each row is `['metric_name', 'Label shown on page']`.
 3. Run `npm test`, then run the refresh (locally with a `.env`, or via Actions).
-4. **Bump `VERSION` in `sw.js`** (e.g. `v1` → `v2`) whenever you change
+4. **Bump `VERSION` in `sw.js`** (e.g. `v3` → `v4`) whenever you change
    `index.html`, CSS, or JS. Otherwise people with the app installed keep the old version.
 
 Each value in `data.json` looks like this. Every number carries its own source:
@@ -235,8 +259,9 @@ IDs: Fulton County `2102100`, Fulton Independent `2102070`, Hickman County `2102
 The site is published by `.github/workflows/pages.yml` (repo → Settings →
 Pages → Source: **GitHub Actions**). It runs on every push to `main`, and
 `refresh.yml` calls it after committing new data. Only the public files are
-published (`index.html`, `assets/`, `data/`, `sw.js`, `manifest.webmanifest`,
-`robots.txt`); scripts, config, and this README are not.
+published (`index.html`, `assets/`, `data/data.json`, `sw.js`,
+`manifest.webmanifest`, `robots.txt`); scripts, fixtures, config, `data/sites.json`,
+and this README are not.
 
 To redeploy by hand: **Actions → Deploy site → Run workflow**.
 
@@ -255,13 +280,15 @@ To redeploy by hand: **Actions → Deploy site → Run workflow**.
 ### Run it locally
 
 ```
-npm test                 # checks, no keys needed
+npm test                 # full suite (unit + real Chrome browser tests; needs Chrome, no keys)
+npm run test:unit        # unit and service worker tests only (no Chrome, no keys)
+npm run test:browser     # real Chrome browser tests only (set CHROME_PATH if needed)
 cp .env.example .env     # then paste in both keys
 npm run refresh          # rewrites data/data.json
 npm run serve            # http://localhost:8080
 ```
 
-Node 20 or newer. No `npm install` needed; there are no dependencies.
+Node 20 or newer. No `npm install` needed; there are no dependencies. Browser tests drive locally installed Google Chrome or Chromium over CDP.
 
 ---
 

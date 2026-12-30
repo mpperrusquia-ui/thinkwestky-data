@@ -3,7 +3,7 @@
 Complete documentation for the Fulton & Hickman County data page built for the
 Fulton-Hickman Counties Economic Development Partnership (thinkwestky.org).
 
-*Last updated: December 26, 2026*
+*Last updated: December 30, 2026*
 
 > **Official version:** this document is kept in the project's GitHub repository at
 > **[github.com/mpperrusquia-ui/thinkwestky-data/blob/main/docs/ThinkWestKYupdate.md](https://github.com/mpperrusquia-ui/thinkwestky-data/blob/main/docs/ThinkWestKYupdate.md)**.
@@ -243,7 +243,8 @@ before being used.
   The 2025 release is expected around December 2026, and the script will switch
   to it automatically.
 - **Citation:** "U.S. Census Bureau, American Community Survey 5-Year
-  Estimates, 2020–2024"
+  Estimates, 2020–2024" (linked to the readable ACS page at
+  `https://www.census.gov/programs-surveys/acs`)
 
 | Figure | Variable (2024) | Notes |
 |---|---|---|
@@ -268,22 +269,25 @@ The script treats those as failures, never as values.
 
 ### 6.3 NCES Common Core of Data, via the Urban Institute Education Data API
 
-- **API:** `https://educationdata.urban.org/api/v1/school-districts/ccd/directory/{year}/?leaid={id}`
-  (free, no key)
+- **API:** `https://educationdata.urban.org/api/v1/school-districts/ccd/directory/{year}/?fips=21`
+  (free, no key — one request per state and year, then filtered to our three districts)
 - NCES has no clean API of its own. The Urban Institute republishes NCES data
   through this API.
 - **Districts (NCES IDs):** Fulton County `2102100`, Fulton Independent
   `2102070`, Hickman County `2102790`
 - **Year:** the script tries the current year and works backward up to six
-  years, per district, using the newest year with valid enrollment and teacher
-  counts. Urban's `year` is the fall of the school year (2024 = 2024–25).
-- **Figures:** `enrollment`, `teachers_total_fte`, and students per teacher
-  (enrollment ÷ teachers, calculated).
+  years, using the newest populated year (404 or empty years fall back to the
+  year before, subject to the older-period guard). Urban's `year` is the fall
+  of the school year (2024 = 2024–25). A configured district missing from a
+  populated state reply fails the schools source.
+- **Figures:** `enrollment`, `teachers_total_fte` (accepting numeric strings),
+  and students per teacher (enrollment ÷ teachers, calculated).
 - **User-Agent:** the API blocks requests identifying as Node.js's default
   `node`. The script sends
   `thinkwestky-data-refresh/1.0 (+https://github.com/mpperrusquia-ui/thinkwestky-data)`.
-- The API is slow, sometimes minutes per request, so the script uses long
-  timeouts.
+- **Timeouts:** per-request timeout of 60 seconds and a 5-minute total source
+  budget (well under the 60-minute job timeout); `3xx`/`4xx` responses (except
+  `429`) are not retried.
 - **Citation:** "NCES Common Core of Data, via Urban Institute Education Data Portal"
 
 ---
@@ -297,60 +301,53 @@ or a few days late.
 
 **Steps:**
 
-1. Check out the code and set up Node.js 22.
-2. Run the test suite (`npm test`). If the validation rules themselves are
-   broken, stop.
-3. Run `scripts/fetch-data.js` with `BLS_API_KEY` and `CENSUS_API_KEY` from
-   secrets.
-4. If `data/data.json` changed, commit it as "Refresh data (YYYY-MM-DD)" and
-   push.
-5. If something was committed, call `pages.yml` to republish the site. A commit
-   made by the workflow's own token doesn't trigger other workflows, so the
-   refresh job calls the publish step directly.
-6. If anything failed, or any source went stale, open a GitHub issue labeled
-   `refresh-failure`, or comment on the open one, with the last 60 log lines.
+1. Check out the code and set up Node.js 22 (all workflow actions are pinned to verified 40-character commit SHAs with least-privilege per-job permissions).
+2. Run the unit tests (`npm run test:unit`, no Chrome required). Browser tests (`npm test`) run locally before merging.
+3. Run `scripts/fetch-data.js` with `BLS_API_KEY` and `CENSUS_API_KEY` from secrets.
+4. Commit `data/data.json` as "Refresh data (YYYY-MM-DD)" and push, rebasing onto `origin/main` with up to 3 retries on push rejection (never force-pushing; fails cleanly on a `data.json` conflict).
+5. Scrub API keys from `refresh.log` before exporting a redacted log tail.
+6. Call `pages.yml` to republish the site (commits made with the workflow token don't trigger push events).
+7. A separate `alert` job (`needs: [refresh, deploy]`) opens or updates one GitHub issue labeled `refresh-failure` if either `refresh` or `deploy` ends in anything other than `success` or `skipped` (including timeouts/cancellations), or when any source is stale (`code == 2`).
 
 **Script exit codes:**
 
 | Code | Meaning | What happens |
 |---|---|---|
-| 0 | All sources fresh | Commit if changed; publish |
-| 1 | Hard failure: keys missing, or a sanity check failed | **Nothing written**; issue opened |
-| 2 | Partial: at least one source failed | File written with stale flags; committed; issue opened |
+| 0 | All sources fresh | `data.json` written with updated `last_checked`; committed; published |
+| 1 | Hard failure: keys missing, or nothing valid can be written | **Nothing written**; `alert` job opens issue |
+| 2 | Partial: at least one source failed download or sanity checks | Healthy sources written fresh; failing source keeps old values with `stale: true`; `last_checked` updated; committed; `alert` job opens issue |
 
-**Stale handling.** Each figure is tagged with the dataset it came from (`bls`,
-`census`, `schools`, `bls_lma`). If a dataset fails, its previous values are
-carried forward with `stale: true`. If it succeeds, its figures replace the old
-ones completely, so year windows that roll forward drop old years cleanly. A
-blank, a zero, or a guess is never written.
+**Stale handling.** Each figure is tagged with its dataset (`bls`, `census`,
+`schools`, `bls_lma`). Sources are fetched and validated independently. If a
+source fails to download **or** fails validation (including an older-period
+rollback), only that source carries forward its previous values with `stale: true`
+while healthy sources still publish. A blank, a zero, or a guess is never written.
 
-**No-change runs.** If every figure matches the previous file, `data.json` isn't
-rewritten, nothing is committed, and the site isn't republished.
+**`last_checked` and no-change runs.** Every completed run (`exit 0` or `2`)
+updates top-level `last_checked` in `data/data.json`, commits, and publishes —
+even when no figures changed (`generated` stays at the time figures last
+changed). This also retries a failed publish on the next run. If `last_checked`
+(or `generated` when absent) is over 45 days old, the page displays a plain
+notice that holds both online and offline.
 
 ---
 
 ## 8. Validation rules
 
-Implemented in `sanityCheck()` in `scripts/fetch-data.js`. Any failure stops
-the run before anything is written.
+Implemented in `sanityCheck()` in `scripts/fetch-data.js` and run per dataset
+before merging into `data.json`:
 
-- Every value is a finite number with a period, source, and source URL.
-- Unemployment rates are between 0 and 30.
-- Percentages are between 0 and 100.
-- Population, median, and per-capita figures are positive.
-- Students per teacher is between 3 and 40.
-- For each county (and the regional area, when enabled):
-  - employed + unemployed **exactly equals** labor force. BLS figures satisfy
-    this exactly in every month checked.
-  - employed does not equal unemployed. This is the error found on the old site.
-  - the published rate matches unemployed ÷ labor force within 0.05 points.
-  - labor force is within 50% of the previous month's value.
+- Every value is a finite number with a period, source, and source URL. Blank, whitespace, or `null` is rejected and never coerced to `0`; BLS periods accept only `M01`–`M13`.
+- **No period rollbacks:** a published figure is never replaced with an earlier period (compared by period type across BLS months/annual windows, Census ranges, and school years).
+- **Domain bounds:** unemployment rates `0–30%`, percentages `0–100%`, population `50–50,000,000`, median age `15–75`, median household income `$10,000–$500,000`, per capita income `$5,000–$300,000`, median home value `$15,000–$5,000,000`, positive school enrollment/teachers, and student-teacher ratio `3–40` matching `enrollment ÷ teachers`.
+- **Education invariant:** `pct_bachelors_or_higher <= pct_hs_or_higher`.
+- **Labor completeness & consistency:** no `NaN` or missing parts can pass; `employed + unemployed === labor_force`; `employed !== unemployed`; published rate matches `unemployed ÷ labor_force` within count-based rounding bounds.
+- **Previous-value drift limits:** labor force ±50%, population ±25%, median age ±15%, incomes/home value ±40%, poverty/education ±15 percentage points, school enrollment/teachers ±50% (allowing Fulton Independent's 29→18 teacher change), school ratio ±75% (allowing 10.1→16.3), annual unemployment revisions ±2 points.
+- **One-time overrides (`config/validation-overrides.json`):** empty by default. An entry (`metric`, `period`, exact `value`, `reason`, `expires` YYYY-MM-DD) skips **only** the previous-value drift check before expiry, never range, consistency, or older-period checks.
 
-**Tests:** `scripts/fetch-data.test.js` has 10 tests covering series ID format,
-skipping BLS gaps, building monthly and annual figures, each sanity rule,
-stale carry-forward, regional summing, Census label matching and renumbering
-detection, and school-year labels. Run with `npm test`; no network or keys
-needed.
+**Tests:**
+- `npm run test:unit`: offline unit and service worker tests (`scripts/fetch-data.test.js`, `scripts/sw.test.js`), no Chrome or API keys needed. Runs before every monthly refresh.
+- `npm test`: full suite including real-Chrome CDP tests (`scripts/browser.test.js`, requires locally installed Google Chrome or Chromium, no API keys or external network). Exact-value and browser tests use `scripts/fixtures/data-2026-12-05.json`.
 
 ---
 
@@ -359,6 +356,7 @@ needed.
 ```json
 {
   "generated": "2026-12-05T19:54:44Z",
+  "last_checked": "2027-01-05T18:00:00Z",
   "metrics": {
     "fulton.unemployment_rate": {
       "value": 5.0,
@@ -409,10 +407,19 @@ section with no data shows a polite "not available yet" message instead of
 breaking. The chart is redrawn at the screen's real width so its labels stay
 readable on phones, and again when the phone rotates.
 
-**Branding.** EDP navy `#1a428a` and red `#f5333f`, the EDP logo (copied from
-thinkwestky.org), and the Montserrat font for headings. The font is stored in
-the project rather than loaded from Google; its license is in
-`assets/fonts/OFL.txt`.
+**Branding & accessibility.** EDP navy `#1a428a`, darker red `#c8202b` for the
+"Contact us" button (meeting WCAG AA contrast) with `#f5333f` retained for
+decorative accents, white keyboard focus outlines on the navy banner, 44 px
+minimum touch targets, the EDP logo (copied from thinkwestky.org), and the
+Montserrat font for headings. The font is stored in the project rather than
+loaded from Google; its license is in `assets/fonts/OFL.txt`.
+
+**Security & embedding.** `index.html` declares a Content Security Policy
+without `unsafe-inline` (tooltip colors are set through DOM style properties,
+HTML/SVG strings are escaped, and only `https:` source links are rendered). It
+omits `frame-ancestors` so the page can be embedded in an iframe on another
+site. CSV exports neutralize spreadsheet formula prefixes while preserving real
+negative numbers.
 
 **Chart colors** (checked for color-blind separation and contrast): Fulton
 `#2f5fb3` (blue), Hickman `#e0303c` (red), Kentucky `#16998a` (teal), U.S.
@@ -428,13 +435,17 @@ the project rather than loaded from Google; its license is in
 
 **Service worker caching:**
 
-- **App shell** (HTML, CSS, JS, logo, font, icons): *cache-first*. Served
-  instantly from the device; only re-downloaded when the cache version changes.
-- **data.json**: *stale-while-revalidate*. Shown instantly from the cache,
-  checked for a newer copy in the background. If a newer copy arrives, the
-  open page re-renders automatically.
+- **App shell** (HTML, CSS, JS, logo, font, icons): *cache-first* under
+  project-scoped cache names (`thinkwestky-shell-v3`, `thinkwestky-data`).
+  Pre-caching bypasses the browser HTTP cache (`cache: 'reload'`) on install so
+  shell updates never freeze stale files.
+- **data.json**: *stale-while-revalidate* (seeded on install so offline works
+  after a single visit). Shown instantly from the cache, checked for a newer
+  copy in the background; empty or non-JSON responses (such as captive portals)
+  are rejected so the last good copy is kept. If a newer copy arrives, the open
+  page re-renders automatically.
 - **Important:** after changing any shell file (HTML, CSS, JS, icons), bump
-  `VERSION` in `sw.js` (e.g. `v1` → `v2`). Otherwise people who already have the
+  `VERSION` in `sw.js` (e.g. `v3` → `v4`). Otherwise people who already have the
   app keep the old version.
 - No push notifications, and no "install this app" prompts.
 
@@ -451,8 +462,8 @@ the project rather than loaded from Google; its license is in
 - **Workflow:** `.github/workflows/pages.yml`. Runs on every push to `main`,
   on demand, and when called by `refresh.yml`.
 - **Only public files are published:** `index.html`, `manifest.webmanifest`,
-  `sw.js`, `robots.txt`, `assets/`, `data/`. Scripts, config, tests, and the
-  README aren't on the live site.
+  `sw.js`, `robots.txt`, `assets/`, and `data/data.json`. Scripts, fixtures,
+  config, `data/sites.json`, tests, and the README aren't on the live site.
 - **Address:** `https://mpperrusquia-ui.github.io/thinkwestky-data/`. The part
   after `.io/` is **case-sensitive**. Typing it with capitals, without `-ui`, or
   with only the domain gives a 404. Share the link rather than having people
@@ -490,10 +501,15 @@ thinkwestky-data/
 │   ├── data.json                  GENERATED. Every figure the page shows
 │   └── sites.json                 Hand-maintained site details (reserved, not shown yet)
 ├── config/
-│   └── labor-market-area.json     Regional county list (confirmed: false)
+│   ├── labor-market-area.json     Regional county list (confirmed: false)
+│   └── validation-overrides.json  One-time dated overrides for large real changes (empty by default)
 ├── scripts/
-│   ├── fetch-data.js              The monthly data pull and validation
-│   ├── fetch-data.test.js         10 offline tests
+│   ├── fetch-data.js              The monthly data pull and per-source validation
+│   ├── fetch-data.test.js         Offline unit tests (run in monthly workflow)
+│   ├── sw.test.js                 Offline service worker unit tests
+│   ├── browser.test.js            Real-Chrome CDP browser tests (no keys/network)
+│   ├── fixtures/
+│   │   └── data-2026-12-05.json   Recorded snapshot used by exact-value & browser tests
 │   └── make-icons.js              Generates the PWA icons (no dependencies)
 └── .github/workflows/
     ├── refresh.yml                Monthly job: test → fetch → commit → publish → alert
@@ -516,9 +532,10 @@ thinkwestky-data/
   git ignores.
 - If either key is missing, the script stops with a clear message. It never
   falls back to unregistered requests and never prompts for a key.
-- Rotating both keys every year or two is good hygiene (section 14.3). They're
-  read-only keys for public data, so a leaked key's worst case is someone using
-  up the daily request limit.
+- **Annual BLS key renewal:** BLS FAQ states registration must be renewed at
+  least annually. Set a yearly reminder to re-register and update `BLS_API_KEY`
+  (section 14.3). Both keys are read-only keys for public data, so a leaked
+  key's worst case is someone using up the daily request limit.
 
 ---
 
@@ -582,13 +599,15 @@ figure with a "Not updated" tag. A figure that fails a check is never published.
 
 ```bash
 cd ~/thinkwestky-data
-npm test                 # checks, no keys needed
+npm test                 # full suite (unit + Chrome browser tests; no keys)
+npm run test:unit        # unit and SW tests without Chrome
+npm run test:browser     # Chrome CDP browser tests only
 cp .env.example .env     # then put both keys in .env
 npm run refresh          # rewrites data/data.json
 npm run serve            # http://localhost:8080
 ```
 
-Needs Node.js 20 or newer. There's nothing to install (no dependencies).
+Needs Node.js 20 or newer, plus Google Chrome or Chromium for `npm test` / `npm run test:browser`. There's nothing to install (no dependencies).
 
 ---
 
