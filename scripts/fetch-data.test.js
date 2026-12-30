@@ -328,11 +328,11 @@ test('H3: fetchJson redacts secrets in redirect Location headers and thrown netw
 
 test('H3: refresh.yml scrubs API keys from refresh.log before creating a public issue', () => {
   const yml = readFileSync(new URL('../.github/workflows/refresh.yml', import.meta.url), 'utf8');
-  const reportBlock = yml.slice(yml.indexOf('Report failure in a GitHub issue'));
-  assert.ok(reportBlock.includes('BLS_API_KEY') && reportBlock.includes('CENSUS_API_KEY'),
-    'Report failure step must pass API keys in env for log scrubbing');
-  assert.ok(reportBlock.includes('replaceAll') && reportBlock.includes('***'),
-    'Report failure step must scrub secrets from refresh.log before writing body.md');
+  const scrubBlock = yml.slice(yml.indexOf('Scrub refresh log'), yml.indexOf('\n  deploy:'));
+  assert.ok(scrubBlock.includes('BLS_API_KEY') && scrubBlock.includes('CENSUS_API_KEY'),
+    'Scrub refresh log step must pass API keys in env for log scrubbing');
+  assert.ok(scrubBlock.includes('replaceAll') && scrubBlock.includes('***'),
+    'Scrub refresh log step must scrub secrets from refresh.log before exporting log_tail');
 });
 
 test('B1: live data.json validator accepts next-month data and stale-source data, and rejects invalid data', () => {
@@ -722,4 +722,21 @@ test('B1 (M5): fetchSchools queries once per state-year (?fips=21), falls back o
   } finally {
     globalThis.fetch = origFetch;
   }
+});
+
+test('B2 (M4, N4): refresh.yml uses one separate alert job covering refresh and deploy non-success/non-skipped results', () => {
+  const yml = readFileSync(new URL('../.github/workflows/refresh.yml', import.meta.url), 'utf8');
+  assert.match(yml, /^\s{2}alert:\s*$/m, 'Expected separate alert job');
+  const alertBlock = yml.slice(yml.indexOf('\n  alert:'));
+  assert.match(alertBlock, /needs:\s*\[refresh,\s*deploy\]/, 'alert job must depend on [refresh, deploy]');
+  assert.ok(
+    alertBlock.includes("needs.refresh.result != 'success'")
+    && alertBlock.includes("needs.refresh.result != 'skipped'")
+    && alertBlock.includes("needs.deploy.result != 'success'")
+    && alertBlock.includes("needs.deploy.result != 'skipped'")
+    && alertBlock.includes("needs.refresh.outputs.code == '2'"),
+    'alert condition must fire on any non-success/non-skipped refresh or deploy result (including cancelled/timeout) or exit code 2',
+  );
+  // Only one issue-reporting step in the entire workflow (no duplicate reports)
+  assert.equal((yml.match(/gh issue create/g) || []).length, 1, 'Expected exactly one gh issue create step');
 });

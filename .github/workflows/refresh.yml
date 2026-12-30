@@ -21,6 +21,8 @@ jobs:
     timeout-minutes: 60
     outputs:
       changed: ${{ steps.commit.outputs.changed }}
+      code: ${{ steps.fetch.outputs.code }}
+      log_tail: ${{ steps.scrub.outputs.log_tail }}
     steps:
       - uses: actions/checkout@v4
 
@@ -59,41 +61,89 @@ jobs:
           git push
           echo "changed=true" >> "$GITHUB_OUTPUT"
 
-      - name: Report failure in a GitHub issue
-        if: always() && (failure() || steps.fetch.outputs.code == '2')
+      - name: Scrub refresh log
+        id: scrub
+        if: always()
         env:
-          GH_TOKEN: ${{ github.token }}
           BLS_API_KEY: ${{ secrets.BLS_API_KEY }}
           CENSUS_API_KEY: ${{ secrets.CENSUS_API_KEY }}
         run: |
+          node --input-type=module -e '
+            import fs from "node:fs";
+            import crypto from "node:crypto";
+            let text = fs.existsSync("refresh.log") ? fs.readFileSync("refresh.log", "utf8") : "(no log; the job failed before fetching)";
+            for (const k of ["BLS_API_KEY", "CENSUS_API_KEY"]) {
+              const v = process.env[k];
+              if (v) {
+                text = text.replaceAll(v, "***");
+                const enc = encodeURIComponent(v);
+                if (enc !== v) text = text.replaceAll(enc, "***");
+              }
+            }
+            text = text
+              .replace(/([?&](?:key|api_key|registrationkey)=)[^&\s]+/gi, "$1***")
+              .replace(/(\bkey\s*:\s*)[^\s,;\x27"()]+/gi, "$1***");
+            const tail = text.split(/\r?\n/).slice(-60).join("\n").slice(-8000);
+            const delim = `EOF_${crypto.randomBytes(8).toString("hex")}`;
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `log_tail<<${delim}\n${tail}\n${delim}\n`);
+          '
+
+  # Publish the new data. The commit above uses the workflow's own token,
+  # which doesn't trigger pages.yml's push event, so call it directly.
+  deploy:
+    needs: refresh
+    if: needs.refresh.outputs.changed == 'true'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/pages.yml
+
+  alert:
+    needs: [refresh, deploy]
+    if: >-
+      always() && (
+        (needs.refresh.result != 'success' && needs.refresh.result != 'skipped') ||
+        (needs.deploy.result != 'success' && needs.deploy.result != 'skipped') ||
+        needs.refresh.outputs.code == '2'
+      )
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Report failure in a GitHub issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REFRESH_RESULT: ${{ needs.refresh.result }}
+          DEPLOY_RESULT: ${{ needs.deploy.result }}
+          FETCH_CODE: ${{ needs.refresh.outputs.code }}
+          LOG_TAIL: ${{ needs.refresh.outputs.log_tail }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
           title="Data refresh failed"
-          run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          if [ "${{ steps.fetch.outputs.code }}" = "2" ]; then
-            summary="Some sources failed. The page still shows their previous values, marked **stale**."
-          else
-            summary="The refresh stopped and **data.json was not updated**. The page keeps showing last month's figures."
+          lines=()
+          if [ "$REFRESH_RESULT" != "success" ] && [ "$REFRESH_RESULT" != "skipped" ]; then
+            lines+=("The refresh job ended with status **$REFRESH_RESULT** and **data.json may not have been updated**.")
+          elif [ "$FETCH_CODE" = "2" ]; then
+            lines+=("Some sources failed during refresh. The page still shows their previous values, marked **Not updated**.")
+          fi
+          if [ "$DEPLOY_RESULT" != "success" ] && [ "$DEPLOY_RESULT" != "skipped" ]; then
+            lines+=("The deploy job ended with status **$DEPLOY_RESULT**. New data may have been committed without updating the live site.")
           fi
           {
-            echo "$summary"
+            for l in "${lines[@]}"; do
+              echo "$l"
+            done
             echo
-            echo "Run: $run_url"
+            echo "Run: $RUN_URL"
             echo
             echo '```'
             node --input-type=module -e '
-              import fs from "node:fs";
-              let text = fs.existsSync("refresh.log") ? fs.readFileSync("refresh.log", "utf8") : "(no log; the job failed before fetching)";
-              for (const k of ["BLS_API_KEY", "CENSUS_API_KEY"]) {
-                const v = process.env[k];
-                if (v) {
-                  text = text.replaceAll(v, "***");
-                  const enc = encodeURIComponent(v);
-                  if (enc !== v) text = text.replaceAll(enc, "***");
-                }
-              }
-              text = text
+              const raw = process.env.LOG_TAIL || "(no log; the job failed, timed out, or was cancelled before writing a log)";
+              const clean = raw
                 .replace(/([?&](?:key|api_key|registrationkey)=)[^&\s]+/gi, "$1***")
                 .replace(/(\bkey\s*:\s*)[^\s,;\x27"()]+/gi, "$1***");
-              process.stdout.write(text.split(/\r?\n/).slice(-60).join("\n") + "\n");
+              process.stdout.write(clean + "\n");
             '
             echo '```'
             echo
@@ -106,14 +156,3 @@ jobs:
           else
             gh issue create --title "$title" --label refresh-failure --body-file body.md
           fi
-
-  # Publish the new data. The commit above uses the workflow's own token,
-  # which doesn't trigger pages.yml's push event, so call it directly.
-  deploy:
-    needs: refresh
-    if: needs.refresh.outputs.changed == 'true'
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    uses: ./.github/workflows/pages.yml
