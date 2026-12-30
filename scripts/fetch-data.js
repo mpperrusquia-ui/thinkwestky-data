@@ -120,7 +120,7 @@ function metric(value, unit, period, source, sourceUrl, dataset, extra = {}) {
 
 export const lausSeriesId = (fips, code) => `LAUCN${fips}00000000${code}`;
 
-async function fetchBls(seriesIds, apiKey, startYear, endYear) {
+export async function fetchBls(seriesIds, apiKey, startYear, endYear) {
   const out = {};
   // v2 registered limit is 50 series per request.
   for (let i = 0; i < seriesIds.length; i += 50) {
@@ -135,8 +135,11 @@ async function fetchBls(seriesIds, apiKey, startYear, endYear) {
       },
     });
     if (j.status !== 'REQUEST_SUCCEEDED') throw new Error(`BLS: ${j.status} ${(j.message || []).join('; ')}`);
-    const missing = (j.message || []).filter((m) => /does not exist|No Data/i.test(m));
+    const missing = (j.message || []).filter((m) => /does not exist/i.test(m));
     if (missing.length) throw new Error(`BLS: ${missing.join('; ')}`);
+    for (const m of (j.message || []).filter((msg) => /No Data/i.test(msg))) {
+      console.warn(`warn   BLS: ${m}`);
+    }
     for (const s of j.Results.series) out[s.seriesID] = s.data;
   }
   return out;

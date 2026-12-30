@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { buildBlsMetrics, buildCensusMetrics, buildLmaMetrics, buildSchoolMetrics, indexSeries, lausSeriesId, merge, resolveCensusVars, sanityCheck } from './fetch-data.js';
+import { buildBlsMetrics, buildCensusMetrics, buildLmaMetrics, buildSchoolMetrics, fetchBls, indexSeries, lausSeriesId, merge, resolveCensusVars, sanityCheck } from './fetch-data.js';
 
 const obs = (year, period, value) => ({ year, period, value: String(value), footnotes: [{}] });
 
@@ -183,4 +183,59 @@ test('baseline: recorded two-county inputs reproduce all 57 metrics in data/data
   }, new Set());
 
   assert.deepEqual(combined, expected);
+});
+
+// ---------------------------------------------------------------- Stage 2A regression tests
+
+test('N1: fetchBls warns on "No Data Available ... Year" instead of failing the January refresh', async () => {
+  const fixture = blsFixture();
+  const series = Object.entries(fixture).map(([seriesID, data]) => ({ seriesID, data }));
+  const origFetch = globalThis.fetch;
+  const origWarn = console.warn;
+  const warns = [];
+  console.warn = (...a) => warns.push(a.join(' '));
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    status: 'REQUEST_SUCCEEDED',
+    message: [
+      'No Data Available for Series LAUCN210750000000003 Year: 2027',
+      'No Data Available for Series LAUCN211050000000003 Year: 2027',
+    ],
+    Results: { series },
+  }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+
+  try {
+    const raw = await fetchBls(Object.keys(fixture), 'FAKE_KEY', 2019, 2027);
+    const metrics = buildBlsMetrics(raw);
+    assert.equal(metrics['fulton.labor_force'].value, 2504);
+    assert.equal(Object.keys(metrics).length, 32);
+    assert.ok(warns.some((w) => w.includes('No Data Available') && w.includes('2027')));
+  } finally {
+    globalThis.fetch = origFetch;
+    console.warn = origWarn;
+  }
+});
+
+test('N1: fetchBls still rejects "does not exist" and empty series fail buildBlsMetrics', async () => {
+  const origFetch = globalThis.fetch;
+  const origWarn = console.warn;
+  console.warn = () => {};
+  try {
+    globalThis.fetch = async () => new Response(JSON.stringify({
+      status: 'REQUEST_SUCCEEDED',
+      message: ['Series does not exist for Series LAUCN999990000000003'],
+      Results: { series: [] },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    await assert.rejects(() => fetchBls(['LAUCN999990000000003'], 'FAKE_KEY', 2019, 2027), /does not exist/i);
+
+    globalThis.fetch = async () => new Response(JSON.stringify({
+      status: 'REQUEST_SUCCEEDED',
+      message: ['No Data Available for Series LAUCN210750000000003 Year: 2027'],
+      Results: { series: [{ seriesID: 'LAUCN210750000000003', data: [] }] },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    const raw = await fetchBls(['LAUCN210750000000003'], 'FAKE_KEY', 2019, 2027);
+    assert.throws(() => buildBlsMetrics(raw), /no complete month/);
+  } finally {
+    globalThis.fetch = origFetch;
+    console.warn = origWarn;
+  }
 });
