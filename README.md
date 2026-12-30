@@ -61,7 +61,7 @@ Urban/NCES           (base/core + adapters)                                     
 |---|---|
 | `base/core/` | Config loader/validator, HTTP + redaction, validation (`period_type`, bounds, drift, overrides), merging, refresh orchestrator, and static site builder (`_site/`) |
 | `base/adapters/` | Modular source adapters: `bls-laus.js`, `census-acs.js` (5-digit FIPS, grouped by state), and `ccd-schools.js` (grouped by state) |
-| `base/web/` | Unbranded page template, renderer (`app.js`), neutral default styles (`style.css`), O2-safe auto-hashed service worker template (`sw.js`), and `robots.txt` |
+| `base/web/` | Unbranded page template, embed template and loader (`embed/v1/`), renderer (`app.js`), neutral default styles (`style.css`), O2-safe auto-hashed service worker template (`sw.js`), and `robots.txt` |
 | `builds/fulton-hickman/` | The EDP build: `config.json`, `assets/` (logo, Montserrat font + OFL license, icons), `data/data.json` (**generated — don't edit by hand**), `data/sites.json` (reserved), `labor-market-area.json`, `validation-overrides.json`, `make-icons.js` |
 | `builds/sample/` | Unbranded sample build with fictional counties and synthetic data for testing only (never published) |
 | `scripts/fetch-data.js`, `build-site.js` | CLI entry points for refreshing data and assembling `_site/` (defaults to `builds/fulton-hickman`; override with `--build <dir>`) |
@@ -71,6 +71,7 @@ Urban/NCES           (base/core + adapters)                                     
 | `.github/workflows/refresh.yml` | Monthly schedule (Node 24 actions pinned to verified SHAs): unit tests, fetch, rebase-push, build/publish, and separate alert job |
 | `.github/workflows/pages.yml` | Runs `npm run build` into `_site/` and publishes only the EDP site and `/data/data.json` to GitHub Pages |
 | `docs/ThinkWestKYupdate.md` | Full project documentation |
+| `docs/EMBED.md` | Guide for embedding the tool on another website (snippets, WordPress, CSP) |
 
 ---
 
