@@ -16,6 +16,7 @@
     region: 'Labor market area',
     jobs: 'Jobs and wages',
     commuting: 'Commuting',
+    population: 'Population estimates',
     demographics: 'Demographics',
     schools: 'Schools',
     contact: 'Contact',

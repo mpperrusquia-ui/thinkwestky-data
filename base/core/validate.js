@@ -186,6 +186,16 @@ export function sanityCheck(
     if (!isSuppressed && field === 'lodes_inflow' && !(m.value > 0 && m.value <= cfg.population_max)) {
       problems.push(`${k}: commuting inflow ${m.value} outside 1–${cfg.population_max.toLocaleString('en-US')}`);
     }
+    // Population Estimates domain limits
+    if (!isSuppressed && field === 'popest' && !(m.value >= cfg.population_min && m.value <= cfg.population_max)) {
+      problems.push(`${k}: popest population ${m.value} outside ${cfg.population_min.toLocaleString('en-US')}–${cfg.population_max.toLocaleString('en-US')}`);
+    }
+    if (!isSuppressed && (field === 'popest_births' || field === 'popest_deaths') && !(m.value >= 0 && m.value <= cfg.population_max)) {
+      problems.push(`${k}: ${field} ${m.value} outside 0–${cfg.population_max.toLocaleString('en-US')}`);
+    }
+    if (!isSuppressed && field === 'popest_net_migration' && !(Math.abs(m.value) <= cfg.population_max)) {
+      problems.push(`${k}: net migration ${m.value} out of range`);
+    }
 
     // Never replace a published figure with an earlier period (compared by period type)
     const prevMetric = previous[k];
@@ -215,6 +225,7 @@ export function sanityCheck(
       else if (field === 'qcew_jobs' || field === 'qcew_establishments') checkDriftPct(k, m, cfg.drift.qcew_count_pct);
       else if (field === 'qcew_avg_weekly_wage') checkDriftPct(k, m, cfg.drift.qcew_wage_pct);
       else if (field === 'lodes_jobs_total') checkDriftPct(k, m, cfg.drift.qcew_count_pct);
+      else if (field === 'popest') checkDriftPct(k, m, cfg.drift.population_pct);
     }
   }
 
@@ -283,6 +294,43 @@ export function sanityCheck(
     }
     if (inflowSum > inc) {
       problems.push(`${geo}: top LODES inflows (${inflowSum}) exceed lodes_jobs_in_commuters (${inc})`);
+    }
+  }
+
+  // PopEst vintage rollback and component bounds check (each vintage revises all years since 2020).
+  const maxPopest = (obj) => {
+    const out = {};
+    for (const [k, m] of Object.entries(obj)) {
+      const hit = /^([^.]+)\.popest\.(\d{4})$/.exec(k);
+      if (!hit || !m) continue;
+      const yr = Number(hit[2]);
+      const rel = typeof m.release_year === 'number' ? m.release_year : yr;
+      if (!out[hit[1]] || rel > out[hit[1]].rel || (rel === out[hit[1]].rel && yr > out[hit[1]].yr)) {
+        out[hit[1]] = { yr, rel };
+      }
+    }
+    return out;
+  };
+  const nextPopest = maxPopest(metrics);
+  const prevPopest = maxPopest(previous);
+  for (const [geo, info] of Object.entries(nextPopest)) {
+    if (prevPopest[geo] && (info.rel < prevPopest[geo].rel || info.yr < prevPopest[geo].yr)) {
+      problems.push(`${geo}: PopEst vintage ${info.rel} (${info.yr}) is older than prior vintage ${prevPopest[geo].rel} (${prevPopest[geo].yr})`);
+    }
+    const latestPop = v(`${geo}.popest.${info.yr}`);
+    if (typeof latestPop === 'number' && latestPop > 0) {
+      const births = v(`${geo}.popest_births`);
+      const deaths = v(`${geo}.popest_deaths`);
+      const netmig = v(`${geo}.popest_net_migration`);
+      if (typeof births === 'number' && births > latestPop * 0.25) {
+        problems.push(`${geo}: popest_births (${births}) implausibly high for population ${latestPop}`);
+      }
+      if (typeof deaths === 'number' && deaths > latestPop * 0.25) {
+        problems.push(`${geo}: popest_deaths (${deaths}) implausibly high for population ${latestPop}`);
+      }
+      if (typeof netmig === 'number' && Math.abs(netmig) > latestPop * 0.5) {
+        problems.push(`${geo}: popest_net_migration (${netmig}) implausibly large for population ${latestPop}`);
+      }
     }
   }
 

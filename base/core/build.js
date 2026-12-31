@@ -224,6 +224,9 @@ function renderSourcesItems(config, { externalBlank = false } = {}) {
   if (config.sources.census_lodes) {
     sourceItems.push(`        <li><a href="https://lehd.ces.census.gov/data/"${blankAttrs}>U.S. Census Bureau, LEHD Origin-Destination Employment Statistics (LODES 8)</a>. Workplace commuting estimates for jobs located in the county.</li>`);
   }
+  if (config.sources.census_popest) {
+    sourceItems.push(`        <li><a href="https://www.census.gov/programs-surveys/popest.html"${blankAttrs}>U.S. Census Bureau, Population Estimates Program</a>. Annual July 1 population estimates and components of change.</li>`);
+  }
   if (config.sources.census_acs) {
     sourceItems.push(`        <li><a href="https://www.census.gov/programs-surveys/acs"${blankAttrs}>U.S. Census Bureau, American Community Survey 5-Year Estimates</a><span id="acs-vintage"></span>.</li>`);
   }
@@ -243,6 +246,7 @@ function renderSectionsAndToc(config, { includeContact = true, includeCta = true
     region: '        <a href="#region" id="toc-region" hidden>Labor market area</a>',
     jobs: '        <a href="#jobs" id="toc-jobs" hidden>Jobs and wages</a>',
     commuting: '        <a href="#commuting" id="toc-commuting" hidden>Commuting</a>',
+    population: '        <a href="#population" id="toc-population" hidden>Population estimates</a>',
     demographics: '        <a href="#demographics">Demographics</a>',
     schools: '        <a href="#schools">Schools</a>',
     contact: (includeContact && config.contact) ? '        <a href="#contact">Contact</a>' : null,
@@ -279,6 +283,11 @@ function renderSectionsAndToc(config, { includeContact = true, includeCta = true
       sectionBlocks.push(`      <section id="commuting" aria-labelledby="commuting-h" hidden>
         <h2 id="commuting-h">Commuting</h2>
         <div data-render="commuting"></div>
+      </section>`);
+    } else if (s === 'population') {
+      sectionBlocks.push(`      <section id="population" aria-labelledby="population-h" hidden>
+        <h2 id="population-h">Population estimates</h2>
+        <div data-render="population"></div>
       </section>`);
     } else if (s === 'demographics') {
       sectionBlocks.push(`      <section id="demographics" aria-labelledby="demographics-h">

@@ -14,6 +14,7 @@ import { buildSite } from '../base/core/build.js';
 import { buildBlsMetrics as _buildBlsMetrics, buildLmaMetrics, fetchBls, indexSeries, lausSeriesId } from '../base/adapters/bls-laus.js';
 import { fetchQcew, parseQcewCsv } from '../base/adapters/bls-qcew.js';
 import { aggregateLodesGzipStream, fetchLodes, parseCountyNamesTxt } from '../base/adapters/census-lodes.js';
+import { decodePopestBuffer, fetchPopest, parsePopestCsv } from '../base/adapters/census-popest.js';
 import { buildCensusMetrics as _buildCensusMetrics, fetchCensus, groupCountiesByState, resolveCensusVars } from '../base/adapters/census-acs.js';
 import { buildSchoolMetrics, fetchSchools as _fetchSchools, groupDistrictsByState } from '../base/adapters/ccd-schools.js';
 import { fileURLToPath } from 'node:url';
@@ -2042,4 +2043,94 @@ test('3C LODES: parses recorded KY 2024 main+aux .csv.gz, skips download when sa
   assert.ok(sanityCheck(badSum, {}, { countyKeys: ['fulton', 'hickman'] }).some((p) => /!= lodes_jobs_total/.test(p)));
   const extreme = { ...parsed2024, 'fulton.lodes_jobs_total': { ...parsed2024['fulton.lodes_jobs_total'], value: 90000000 } };
   assert.ok(sanityCheck(extreme, {}, { countyKeys: ['fulton', 'hickman'] }).some((p) => /commuting total jobs/.test(p)));
+});
+
+test('3C PopEst: decodes non-UTF-8 Latin-1 CSV, parses recorded 2020-2025 Fulton/Hickman totals & components, replaces vintages atomically, handles 404/January/500/timeout/truncation/missing-col/missing-county/older/extreme', async () => {
+  const rawBuf = readFileSync(new URL('./fixtures/popest-2025-recorded-excerpt.csv', import.meta.url));
+  // Confirm recorded fixture genuinely contains non-UTF-8 Latin-1 bytes (Doña Ana)
+  assert.throws(() => new TextDecoder('utf-8', { fatal: true }).decode(rawBuf));
+  const text = decodePopestBuffer(rawBuf);
+  assert.ok(text.includes('Doña Ana County'), 'Latin-1 windows-1252 decode must preserve Doña Ana County');
+
+  const counties = [
+    { key: 'fulton', name: 'Fulton County', state: 'KY', fips: '21075' },
+    { key: 'hickman', name: 'Hickman County', state: 'KY', fips: '21105' },
+  ];
+
+  // 1. Exact recorded 2020-2025 figures & 2025 components
+  const v2025 = parsePopestCsv(text, counties, 2025);
+  assert.equal(v2025['fulton.popest.2020'].value, 6510);
+  assert.equal(v2025['fulton.popest.2021'].value, 6487);
+  assert.equal(v2025['fulton.popest.2022'].value, 6389);
+  assert.equal(v2025['fulton.popest.2023'].value, 6355);
+  assert.equal(v2025['fulton.popest.2024'].value, 6260);
+  assert.equal(v2025['fulton.popest.2025'].value, 6218);
+  assert.equal(v2025['fulton.popest_births'].value, 57);
+  assert.equal(v2025['fulton.popest_deaths'].value, 101);
+  assert.equal(v2025['fulton.popest_net_migration'].value, 4);
+  assert.equal(v2025['hickman.popest.2020'].value, 4528);
+  assert.equal(v2025['hickman.popest.2025'].value, 4372);
+  assert.equal(v2025['hickman.popest_births'].value, 36);
+  assert.equal(v2025['hickman.popest_deaths'].value, 92);
+  assert.equal(v2025['hickman.popest_net_migration'].value, 38);
+  assert.equal(v2025['fulton.popest.2025'].period_type, 'year');
+  assert.equal(v2025['fulton.popest.2025'].release_year, 2025);
+  assert.deepEqual(sanityCheck(v2025, {}, { countyKeys: ['fulton', 'hickman'] }), []);
+
+  // Negative net migration is valid; extreme births or population fails
+  const negMig = { ...v2025, 'fulton.popest_net_migration': { ...v2025['fulton.popest_net_migration'], value: -45 } };
+  assert.deepEqual(sanityCheck(negMig, {}, { countyKeys: ['fulton', 'hickman'] }), []);
+  const badBirths = { ...v2025, 'fulton.popest_births': { ...v2025['fulton.popest_births'], value: 3000 } };
+  assert.ok(sanityCheck(badBirths, {}, { countyKeys: ['fulton', 'hickman'] }).some((p) => /popest_births.*implausibly high/.test(p)));
+  const badPop = { ...v2025, 'fulton.popest.2025': { ...v2025['fulton.popest.2025'], value: 12 } };
+  assert.ok(sanityCheck(badPop, {}, { countyKeys: ['fulton', 'hickman'] }).some((p) => /popest population 12 outside/.test(p)));
+
+  // 2. Vintage rollback rejected; newer vintage replaces all earlier years atomically
+  const v2024 = parsePopestCsv(text, counties, 2024);
+  assert.ok(sanityCheck(v2024, v2025, { countyKeys: ['fulton', 'hickman'] }).some((p) => /older than prior vintage 2025/.test(p)));
+  const v2026 = {};
+  for (const [k, m] of Object.entries(v2025)) {
+    v2026[k] = { ...m, release_year: 2026, source: 'U.S. Census Bureau, Population Estimates Program (Vintage 2026)', value: k === 'fulton.popest.2020' ? 6505 : m.value };
+  }
+  v2026['fulton.popest.2026'] = { ...v2025['fulton.popest.2025'], period: '2026', value: 6200, release_year: 2026, source: 'U.S. Census Bureau, Population Estimates Program (Vintage 2026)' };
+  v2026['hickman.popest.2026'] = { ...v2025['hickman.popest.2025'], period: '2026', value: 4360, release_year: 2026, source: 'U.S. Census Bureau, Population Estimates Program (Vintage 2026)' };
+  v2026['fulton.popest_births'] = { ...v2025['fulton.popest_births'], period: '2026', release_year: 2026 };
+  v2026['fulton.popest_deaths'] = { ...v2025['fulton.popest_deaths'], period: '2026', release_year: 2026 };
+  v2026['fulton.popest_net_migration'] = { ...v2025['fulton.popest_net_migration'], period: '2026', release_year: 2026 };
+  v2026['hickman.popest_births'] = { ...v2025['hickman.popest_births'], period: '2026', release_year: 2026 };
+  v2026['hickman.popest_deaths'] = { ...v2025['hickman.popest_deaths'], period: '2026', release_year: 2026 };
+  v2026['hickman.popest_net_migration'] = { ...v2025['hickman.popest_net_migration'], period: '2026', release_year: 2026 };
+  assert.deepEqual(sanityCheck(v2026, v2025, { countyKeys: ['fulton', 'hickman'] }), []);
+  const merged2026 = merge(v2025, v2026, new Set());
+  assert.equal(merged2026['fulton.popest.2020'].value, 6505, 'New vintage must atomically replace revised 2020 value');
+  assert.equal(merged2026['fulton.popest.2020'].release_year, 2026);
+  assert.equal(merged2026['fulton.popest.2026'].value, 6200);
+
+  // 3. Malformed inputs: missing county, missing column, empty reply, truncated row
+  assert.throws(() => parsePopestCsv(text, [{ key: 'missing', name: 'Missing Co', state: 'KY', fips: '21999' }], 2025), /missing from vintage 2025 CSV/);
+  assert.throws(() => parsePopestCsv(text.replace('POPESTIMATE2025', 'POP_BAD'), counties, 2025), /missing required column "POPESTIMATE2025"/);
+  assert.throws(() => parsePopestCsv('', counties, 2025), /empty or header-only CSV/);
+  assert.throws(() => parsePopestCsv(`${text.split('\n')[0]}\n050,3,6,21,075`, counties, 2025), /truncated row/);
+
+  // 4. Network faults: January 2027 404 fallback -> 2025, 500, truncated Content-Length, timeout
+  const origFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('co-est2025-alldata.csv')) return new Response(rawBuf, { status: 200, headers: { 'Content-Length': String(rawBuf.byteLength) } });
+      return new Response('not found', { status: 404 });
+    };
+    const janRes = await fetchPopest(counties, { now: new Date('2027-01-05T12:00:00Z'), retries: 0 });
+    assert.equal(janRes['fulton.popest.2025'].value, 6218);
+
+    globalThis.fetch = async () => new Response('err', { status: 500 });
+    await assert.rejects(() => fetchPopest(counties, { now: new Date('2026-12-30T12:00:00Z'), retries: 0 }), /HTTP 500/);
+
+    globalThis.fetch = async () => new Response(rawBuf.subarray(0, 100), { status: 200, headers: { 'Content-Length': String(rawBuf.byteLength) } });
+    await assert.rejects(() => fetchPopest(counties, { now: new Date('2026-12-30T12:00:00Z'), retries: 0 }), /truncated download/);
+
+    globalThis.fetch = async (_u, opts) => new Promise((_r, rej) => opts.signal.addEventListener('abort', () => rej(new Error('timeout aborted'))));
+    await assert.rejects(() => fetchPopest(counties, { now: new Date('2026-12-30T12:00:00Z'), timeoutMs: 40, retries: 0 }), /timeout|abort/i);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 });

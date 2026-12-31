@@ -18,6 +18,7 @@ import { loadOverrides, sanityCheck } from './validate.js';
 import { fetchBlsForConfig, fetchLmaForConfig } from '../adapters/bls-laus.js';
 import { fetchQcew } from '../adapters/bls-qcew.js';
 import { fetchLodes } from '../adapters/census-lodes.js';
+import { fetchPopest } from '../adapters/census-popest.js';
 import { fetchCensus } from '../adapters/census-acs.js';
 import { fetchSchools } from '../adapters/ccd-schools.js';
 
@@ -86,6 +87,7 @@ export async function runRefresh({
     bls_lma: () => fetchLmaForConfig(config, lma, env.BLS_API_KEY, thisYear),
     qcew: () => fetchQcew(config.counties, { now, userAgent: config.user_agent }),
     lodes: () => fetchLodes(config.counties, { now, previous, userAgent: config.user_agent }),
+    popest: () => fetchPopest(config.counties, { now, userAgent: config.user_agent }),
     census: () => fetchCensus(env.CENSUS_API_KEY, config.counties, { userAgent: config.user_agent }),
     schools: () => fetchSchools(config.school_districts, thisYear, { userAgent: config.user_agent }),
   };
@@ -128,6 +130,7 @@ export async function runRefresh({
   if (lmaEnabled && sources.bls_lma) await run('bls_lma', sources.bls_lma);
   if (config.sources.bls_qcew && sources.qcew) await run('qcew', sources.qcew);
   if (config.sources.census_lodes && sources.lodes) await run('lodes', sources.lodes);
+  if (config.sources.census_popest && sources.popest) await run('popest', sources.popest);
   if (config.sources.census_acs && sources.census) await run('census', sources.census);
   if (config.sources.ccd_schools && sources.schools) await run('schools', sources.schools);
 

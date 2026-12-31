@@ -140,7 +140,7 @@
   function table({ id, caption, head, rows, csv, csvName, tableClass = '' }) {
     const thead = `<tr>${head.map((h, i) => `<th scope="col"${i ? ' class="num"' : ''}>${esc(h)}</th>`).join('')}</tr>`;
     const tbody = rows.map((r) =>
-      `<tr><th scope="row">${esc(r.label)}${r.sub ? `<span class="sub">${esc(r.sub)}</span>` : ''}</th>${r.cells.map((c) => `<td class="num">${typeof c === 'string' ? esc(c) : cell(c)}</td>`).join('')}</tr>`).join('');
+      `<tr><th scope="row">${esc(r.label)}${r.sub ? `<span class="sub">${esc(r.sub)}</span>` : ''}</th>${r.cells.map((c) => `<td class="num">${typeof c === 'string' ? esc(c) : (c && typeof c.__rawHtml === 'string' ? c.__rawHtml : cell(c))}</td>`).join('')}</tr>`).join('');
     csvStore[id] = { rows: csv, name: csvName };
     return `<div class="table-block">
       <div class="table-scroll"><table id="${esc(id)}"${tableClass ? ` class="${esc(tableClass)}"` : ''}>
@@ -402,9 +402,90 @@
       ${asOf([...summary.metrics, ...inflowMetrics], 'Figures are Census LEHD estimates for jobs located in the county (in-state and out-of-state worker homes combined). Out-commuting of residents to other counties is not shown.')}`;
   }
 
+  function cellSigned(m) {
+    if (m && m.disclosed === false) return cell(m);
+    if (!m || typeof m.value !== 'number' || !Number.isFinite(m.value)) return '<span class="na">Not available</span>';
+    const v = Math.round(m.value);
+    const formatted = v > 0 ? `+${v.toLocaleString('en-US')}` : v.toLocaleString('en-US');
+    const tag = m.stale ? ' <span class="stale-tag" title="Could not be refreshed from the source at the last update; showing the last good value.">Not updated</span>' : '';
+    return `<span class="${m.stale ? 'stale' : ''}">${esc(formatted)}</span>${tag}`;
+  }
+
+  function renderPopulation() {
+    const counties = cfg.counties || [];
+    const yearsSet = new Set();
+    for (const c of counties) {
+      const prefix = `${c.key}.popest.`;
+      for (const k of Object.keys(data.metrics)) {
+        if (!k.startsWith(prefix)) continue;
+        const yr = k.slice(prefix.length);
+        if (/^\d{4}$/.test(yr)) yearsSet.add(yr);
+      }
+    }
+    const years = [...yearsSet].sort();
+    if (!years.length) return null;
+
+    const latestYr = years[years.length - 1];
+    const yearRows = years.map((yr) => ({
+      label: yr,
+      cells: counties.map((c) => M(`${c.key}.popest.${yr}`)),
+    }));
+    const yearCsv = years.flatMap((yr) => counties.map((c) => ({
+      geo: `${c.name}, ${c.state}`,
+      measure: 'Annual population estimate (July 1)',
+      m: M(`${c.key}.popest.${yr}`),
+    })));
+    const yearTableHtml = table({
+      id: 't-popest-years',
+      caption: `Annual population estimates, July 1 (${years[0]}–${latestYr})`,
+      head: ['Year', ...counties.map((c) => c.name)],
+      rows: yearRows,
+      csv: yearCsv,
+      csvName: `${cfg.csv_prefix || 'county'}-population-estimates`,
+    });
+
+    const compMeasures = [
+      ['popest_births', 'Births', false],
+      ['popest_deaths', 'Deaths', false],
+      ['popest_net_migration', 'Net migration', true],
+    ];
+    const hasComp = counties.some((c) => compMeasures.some(([f]) => M(`${c.key}.${f}`)));
+    let compHtml = '';
+    const compMetrics = [];
+    if (hasComp) {
+      const compRows = compMeasures.map(([f, label, signed]) => ({
+        label,
+        cells: counties.map((c) => {
+          const m = M(`${c.key}.${f}`);
+          return signed ? { __rawHtml: cellSigned(m) } : m;
+        }),
+      }));
+      const compCsv = compMeasures.flatMap(([f, label]) => counties.map((c) => ({
+        geo: `${c.name}, ${c.state}`,
+        measure: `${label} (${latestYr} estimate period)`,
+        m: M(`${c.key}.${f}`),
+      })));
+      compMetrics.push(...compCsv.map((r) => r.m));
+      compHtml = table({
+        id: 't-popest-components',
+        caption: `Components of population change (${latestYr})`,
+        head: ['', ...counties.map((c) => c.name)],
+        rows: compRows,
+        csv: compCsv,
+        csvName: `${cfg.csv_prefix || 'county'}-population-components`,
+      });
+    }
+
+    return `<p class="section-note">Annual July 1 population estimates from the Census Population Estimates Program. Each new vintage revises every year back to 2020. These single-year July 1 figures differ from the 5-year American Community Survey average in Demographics below.</p>
+      ${yearTableHtml}
+      ${compHtml}
+      ${asOf([...yearCsv.map((r) => r.m), ...compMetrics], 'Single-year July 1 estimates; each release revises all prior years back to 2020.')}`;
+  }
+
   function renderDemographics() {
+    const hasPopest = (cfg.counties || []).some((c) => Object.keys(data.metrics).some((k) => k.startsWith(`${c.key}.popest.`)));
     const t = countyTable('t-demographics', 'Population, income, housing, and education', [
-      ['population', 'Population'],
+      ['population', hasPopest ? 'Population (ACS 5-year average)' : 'Population'],
       ['median_age', 'Median age (years)'],
       ['median_household_income', 'Median household income'],
       ['per_capita_income', 'Per capita income'],
@@ -590,10 +671,11 @@
       region: renderRegion,
       jobs: renderJobs,
       commuting: renderCommuting,
+      population: renderPopulation,
       demographics: renderDemographics,
       schools: renderSchools,
     };
-    const optionalSections = new Set(['region', 'jobs', 'commuting']);
+    const optionalSections = new Set(['region', 'jobs', 'commuting', 'population']);
     for (const [name, fn] of Object.entries(sections)) {
       const el = document.querySelector(`[data-render="${name}"]`);
       if (!el) continue;
@@ -655,7 +737,7 @@
     const hasRegion = Boolean(M('lma.labor_force'));
     const optionalHidden = (s) => {
       if (s.id === 'region') return !hasRegion;
-      if (s.id === 'jobs' || s.id === 'commuting') return !s.querySelector(`[data-render="${s.id}"]`)?.innerHTML;
+      if (s.id === 'jobs' || s.id === 'commuting' || s.id === 'population') return !s.querySelector(`[data-render="${s.id}"]`)?.innerHTML;
       return false;
     };
     const availableSections = allSections.filter((s) => !optionalHidden(s));
