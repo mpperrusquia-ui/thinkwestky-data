@@ -109,6 +109,8 @@ main section {
 section[hidden] { display: none; }
 
 .loading, .na { color: var(--muted); }
+.section-note { margin: 0 0 14px; font-size: .9rem; color: var(--ink-2); }
+.not-disclosed { font-style: italic; color: var(--muted); }
 
 .cards { display: grid; grid-template-columns: 1fr; gap: 12px; margin-bottom: 20px; }
 .card {

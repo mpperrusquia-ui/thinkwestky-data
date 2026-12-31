@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { DEFAULT_VALIDATION } from './config.js';
 import { round } from './http.js';
 
-export const VALID_PERIOD_TYPES = new Set(['month', 'year', 'year_range', 'school_year']);
+export const VALID_PERIOD_TYPES = new Set(['month', 'quarter', 'year', 'year_range', 'school_year']);
 
 // Parse a period into { type, sortKey }. Uses explicit period_type first; falls back
 // to dataset/unit/pattern only for pre-3A data.json snapshots that predate period_type.
@@ -35,6 +35,11 @@ export function parsePeriod(period, { periodType, dataset, unit } = {}) {
       if (!m) return null;
       return { type: 'month', sortKey: [Number(m[1]), Number(m[2])] };
     }
+    if (periodType === 'quarter') {
+      m = /^(\d{4})-Q([1-4])$/.exec(s);
+      if (!m) return null;
+      return { type: 'quarter', sortKey: [Number(m[1]), Number(m[2])] };
+    }
     if (periodType === 'year') {
       m = /^(\d{4})$/.exec(s);
       if (!m) return null;
@@ -46,6 +51,7 @@ export function parsePeriod(period, { periodType, dataset, unit } = {}) {
   const isSchool = dataset === 'schools' || unit === 'students' || unit === 'fte' || unit === 'ratio';
   if (isSchool) return parsePeriod(s, { periodType: 'school_year' });
   if (/^\d{4}-\d{4}$/.test(s)) return parsePeriod(s, { periodType: 'year_range' });
+  if (/^\d{4}-Q[1-4]$/.test(s)) return parsePeriod(s, { periodType: 'quarter' });
   if (/^\d{4}-(0[1-9]|1[0-2])$/.test(s)) return parsePeriod(s, { periodType: 'month' });
   if (/^\d{4}$/.test(s)) return parsePeriod(s, { periodType: 'year' });
   return null;
@@ -117,9 +123,14 @@ export function sanityCheck(
   };
 
   for (const [k, m] of Object.entries(metrics)) {
-    const field = k.split('.')[1] || '';
-    const schoolField = k.startsWith('schools.') ? (k.split('.')[2] || '') : '';
-    if (typeof m.value !== 'number' || !Number.isFinite(m.value)) problems.push(`${k}: not a number (${m.value})`);
+    const parts = k.split('.');
+    const field = parts[1] || '';
+    const subField = parts[3] || '';
+    const schoolField = k.startsWith('schools.') ? (parts[2] || '') : '';
+    const isSuppressed = m.value === null && m.disclosed === false;
+    if (!isSuppressed && (typeof m.value !== 'number' || !Number.isFinite(m.value))) {
+      problems.push(`${k}: not a number (${m.value})`);
+    }
     if (!m.period || !m.source || !m.source_url) problems.push(`${k}: missing provenance`);
     if (m.period_type != null && !VALID_PERIOD_TYPES.has(m.period_type)) {
       problems.push(`${k}: invalid period_type (${m.period_type})`);
@@ -127,32 +138,43 @@ export function sanityCheck(
     if (m.period && !parsePeriod(m.period, { periodType: m.period_type, dataset: m.dataset, unit: m.unit })) {
       problems.push(`${k}: invalid period (${m.period}) for type ${m.period_type || 'inferred'}`);
     }
-    if (/unemployment_rate/.test(k) && !(m.value >= 0 && m.value <= cfg.unemployment_rate_max)) {
+    if (!isSuppressed && /unemployment_rate/.test(k) && !(m.value >= 0 && m.value <= cfg.unemployment_rate_max)) {
       problems.push(`${k}: rate ${m.value} outside 0–${cfg.unemployment_rate_max}`);
     }
-    if (m.unit === 'percent' && !(m.value >= 0 && m.value <= 100)) problems.push(`${k}: percent ${m.value} outside 0–100`);
+    if (!isSuppressed && m.unit === 'percent' && !(m.value >= 0 && m.value <= 100)) problems.push(`${k}: percent ${m.value} outside 0–100`);
 
     // Domain limits (never skipped by overrides)
-    if (field === 'population' && !(m.value >= cfg.population_min && m.value <= cfg.population_max)) {
+    if (!isSuppressed && field === 'population' && !(m.value >= cfg.population_min && m.value <= cfg.population_max)) {
       problems.push(`${k}: population ${m.value} outside ${cfg.population_min.toLocaleString('en-US')}–${cfg.population_max.toLocaleString('en-US')}`);
     }
-    if (field === 'median_age' && !(m.value >= cfg.median_age_min && m.value <= cfg.median_age_max)) {
+    if (!isSuppressed && field === 'median_age' && !(m.value >= cfg.median_age_min && m.value <= cfg.median_age_max)) {
       problems.push(`${k}: median_age ${m.value} outside ${cfg.median_age_min}–${cfg.median_age_max}`);
     }
-    if (field === 'median_household_income' && !(m.value >= cfg.median_household_income_min && m.value <= cfg.median_household_income_max)) {
+    if (!isSuppressed && field === 'median_household_income' && !(m.value >= cfg.median_household_income_min && m.value <= cfg.median_household_income_max)) {
       problems.push(`${k}: median_household_income ${m.value} outside $${cfg.median_household_income_min.toLocaleString('en-US')}–$${cfg.median_household_income_max.toLocaleString('en-US')}`);
     }
-    if (field === 'per_capita_income' && !(m.value >= cfg.per_capita_income_min && m.value <= cfg.per_capita_income_max)) {
+    if (!isSuppressed && field === 'per_capita_income' && !(m.value >= cfg.per_capita_income_min && m.value <= cfg.per_capita_income_max)) {
       problems.push(`${k}: per_capita_income ${m.value} outside $${cfg.per_capita_income_min.toLocaleString('en-US')}–$${cfg.per_capita_income_max.toLocaleString('en-US')}`);
     }
-    if (field === 'median_home_value' && !(m.value >= cfg.median_home_value_min && m.value <= cfg.median_home_value_max)) {
+    if (!isSuppressed && field === 'median_home_value' && !(m.value >= cfg.median_home_value_min && m.value <= cfg.median_home_value_max)) {
       problems.push(`${k}: median_home_value ${m.value} outside $${cfg.median_home_value_min.toLocaleString('en-US')}–$${cfg.median_home_value_max.toLocaleString('en-US')}`);
     }
-    if ((schoolField === 'enrollment' || schoolField === 'teachers_fte') && !(m.value > 0)) {
+    if (!isSuppressed && (schoolField === 'enrollment' || schoolField === 'teachers_fte') && !(m.value > 0)) {
       problems.push(`${k}: must be > 0 (${m.value})`);
     }
-    if (schoolField === 'student_teacher_ratio' && !(m.value >= cfg.student_teacher_ratio_min && m.value <= cfg.student_teacher_ratio_max)) {
+    if (!isSuppressed && schoolField === 'student_teacher_ratio' && !(m.value >= cfg.student_teacher_ratio_min && m.value <= cfg.student_teacher_ratio_max)) {
       problems.push(`${k}: ratio ${m.value} outside ${cfg.student_teacher_ratio_min}–${cfg.student_teacher_ratio_max}`);
+    }
+    // QCEW domain limits
+    if (!isSuppressed && field === 'qcew_establishments' && !(m.value > 0 && m.value <= cfg.population_max)) {
+      problems.push(`${k}: establishments ${m.value} outside 1–${cfg.population_max.toLocaleString('en-US')}`);
+    }
+    if (!isSuppressed && (field === 'qcew_jobs' || (field === 'qcew_ind' && subField === 'jobs')) && !(m.value >= 0 && m.value <= cfg.population_max)) {
+      problems.push(`${k}: jobs ${m.value} outside 0–${cfg.population_max.toLocaleString('en-US')}`);
+    }
+    if (!isSuppressed && (field === 'qcew_avg_weekly_wage' || (field === 'qcew_ind' && subField === 'avg_weekly_wage'))
+      && !(m.value >= cfg.qcew_weekly_wage_min && m.value <= cfg.qcew_weekly_wage_max)) {
+      problems.push(`${k}: weekly wage ${m.value} outside $${cfg.qcew_weekly_wage_min}–$${cfg.qcew_weekly_wage_max.toLocaleString('en-US')}`);
     }
 
     // Never replace a published figure with an earlier period (compared by period type)
@@ -180,6 +202,8 @@ export function sanityCheck(
       else if (schoolField === 'enrollment' || schoolField === 'teachers_fte') checkDriftPct(k, m, cfg.drift.school_count_pct);
       else if (schoolField === 'student_teacher_ratio') checkDriftPct(k, m, cfg.drift.school_ratio_pct);
       else if (field === 'unemployment_rate_annual') checkDriftAbs(k, m, cfg.drift.annual_rate_points, ' points');
+      else if (field === 'qcew_jobs' || field === 'qcew_establishments') checkDriftPct(k, m, cfg.drift.qcew_count_pct);
+      else if (field === 'qcew_avg_weekly_wage') checkDriftPct(k, m, cfg.drift.qcew_wage_pct);
     }
   }
 

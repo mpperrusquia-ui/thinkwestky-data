@@ -12,6 +12,7 @@ import { comparePeriods, parsePeriod, sanityCheck } from '../base/core/validate.
 import { runRefresh } from '../base/core/refresh.js';
 import { buildSite } from '../base/core/build.js';
 import { buildBlsMetrics as _buildBlsMetrics, buildLmaMetrics, fetchBls, indexSeries, lausSeriesId } from '../base/adapters/bls-laus.js';
+import { fetchQcew, parseQcewCsv } from '../base/adapters/bls-qcew.js';
 import { buildCensusMetrics as _buildCensusMetrics, fetchCensus, groupCountiesByState, resolveCensusVars } from '../base/adapters/census-acs.js';
 import { buildSchoolMetrics, fetchSchools as _fetchSchools, groupDistrictsByState } from '../base/adapters/ccd-schools.js';
 import { fileURLToPath } from 'node:url';
@@ -1783,4 +1784,146 @@ test('3B config: rejects wrong value types in wording fields (e.g. object for ct
   // Valid embed opt-in passes
   assert.deepEqual(validateConfig({ ...edpRaw, embed: { header: true, contact: true } }), []);
   assert.deepEqual(validateConfig({ ...edpRaw, embed: { header: false, contact: false } }), []);
+});
+
+test('3C QCEW: parses recorded 2026 Q2 Fulton/Hickman totals & private supersectors, marks disclosure_code N as undisclosed (never 0), handles 404/January/500/timeout/truncation/bad-column/older/extreme', async () => {
+  const fultonCsv = readFileSync(new URL('./fixtures/qcew-21075-2026q2-recorded.csv', import.meta.url), 'utf8');
+  const hickmanCsv = readFileSync(new URL('./fixtures/qcew-21105-2026q2-recorded.csv', import.meta.url), 'utf8');
+  const counties = [
+    { key: 'fulton', name: 'Fulton County', state: 'KY', fips: '21075' },
+    { key: 'hickman', name: 'Hickman County', state: 'KY', fips: '21105' },
+  ];
+
+  // 1. Exact recorded 2026 Q2 totals & suppressed private rows
+  const fM = parseQcewCsv(fultonCsv, counties[0], 2026, 2);
+  const hM = parseQcewCsv(hickmanCsv, counties[1], 2026, 2);
+  const all = { ...fM, ...hM };
+
+  assert.equal(all['fulton.qcew_establishments'].value, 210);
+  assert.equal(all['fulton.qcew_jobs'].value, 2284);
+  assert.equal(all['fulton.qcew_avg_weekly_wage'].value, 895);
+  assert.equal(all['fulton.qcew_jobs'].period, '2026-Q2');
+  assert.equal(all['fulton.qcew_jobs'].period_type, 'quarter');
+  assert.equal(all['hickman.qcew_establishments'].value, 112);
+  assert.equal(all['hickman.qcew_jobs'].value, 948);
+  assert.equal(all['hickman.qcew_avg_weekly_wage'].value, 862);
+
+  // Suppressed private rows (disclosure_code='N') MUST be null + disclosed:false, NEVER 0
+  assert.equal(all['fulton.qcew_ind.1022.jobs'].value, null);
+  assert.equal(all['fulton.qcew_ind.1022.jobs'].disclosed, false);
+  assert.equal(all['fulton.qcew_ind.1022.avg_weekly_wage'].value, null);
+  assert.equal(all['fulton.qcew_ind.1022.avg_weekly_wage'].disclosed, false);
+  assert.equal(all['fulton.qcew_ind.1022.jobs'].ownership, 'Private');
+  assert.equal(all['hickman.qcew_ind.1013.jobs'].value, null);
+  assert.equal(all['hickman.qcew_ind.1013.jobs'].disclosed, false);
+  // Disclosed private row example
+  assert.equal(all['fulton.qcew_ind.1013.jobs'].value, 583);
+  assert.equal(all['fulton.qcew_ind.1013.avg_weekly_wage'].value, 1247);
+
+  // Sanity check passes on recorded data (including suppressed rows)
+  assert.deepEqual(sanityCheck(all, {}, { countyKeys: ['fulton', 'hickman'] }), []);
+
+  // 2. New quarter (2026-Q3) accepted; older quarter (2026-Q1) rejected
+  const q3 = Object.fromEntries(Object.entries(all).map(([k, m]) => [k, { ...m, period: '2026-Q3' }]));
+  assert.deepEqual(sanityCheck(q3, all, { countyKeys: ['fulton', 'hickman'] }), []);
+  const q1 = Object.fromEntries(Object.entries(all).map(([k, m]) => [k, { ...m, period: '2026-Q1' }]));
+  assert.ok(sanityCheck(q1, all, { countyKeys: ['fulton', 'hickman'] }).some((p) => /older than prior period 2026-Q2/.test(p)));
+
+  // 3. Extreme wage & big drift rejected
+  const badWage = { ...all, 'fulton.qcew_avg_weekly_wage': { ...all['fulton.qcew_avg_weekly_wage'], value: 50000 } };
+  assert.ok(sanityCheck(badWage, {}, { countyKeys: ['fulton', 'hickman'] }).some((p) => /weekly wage 50000 outside/.test(p)));
+  const bigJump = { ...all, 'fulton.qcew_jobs': { ...all['fulton.qcew_jobs'], value: 9000 } };
+  assert.ok(sanityCheck(bigJump, all, { countyKeys: ['fulton', 'hickman'] }).some((p) => /more than 50% away/.test(p)));
+
+  // 4. Malformed inputs: missing county, missing column, empty reply, truncated row, unclosed quote
+  assert.throws(() => parseQcewCsv(fultonCsv, counties[1], 2026, 2), /missing from CSV/);
+  assert.throws(() => parseQcewCsv(fultonCsv.replace('"avg_wkly_wage"', '"wrong_col"'), counties[0], 2026, 2), /missing required column "avg_wkly_wage"/);
+  assert.throws(() => parseQcewCsv('', counties[0], 2026, 2), /empty or header-only CSV/);
+  assert.throws(() => parseQcewCsv(`${fultonCsv.split('\n')[0]}\n"21075","0","10"`, counties[0], 2026, 2), /truncated row/);
+  assert.throws(() => parseQcewCsv(`${fultonCsv.split('\n')[0]}\n"21075","0","10`, counties[0], 2026, 2), /unterminated quoted field/);
+
+  // 5. Network behaviors: January 404 fallback, 500 failure, truncated Content-Length, timeout
+  const origFetch = globalThis.fetch;
+  try {
+    // January 2027: 2027-Q1, 2026-Q4, 2026-Q3 return 404 -> falls back cleanly to 2026-Q2
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.includes('/2026/2/area/21075.csv')) return new Response(fultonCsv, { status: 200 });
+      if (u.includes('/2026/2/area/21105.csv')) return new Response(hickmanCsv, { status: 200 });
+      return new Response('not found', { status: 404 });
+    };
+    const janRes = await fetchQcew(counties, { now: new Date('2027-01-05T12:00:00Z'), retries: 0 });
+    assert.equal(janRes['fulton.qcew_jobs'].value, 2284);
+    assert.equal(janRes['hickman.qcew_jobs'].value, 948);
+
+    // 500 error fails QCEW cleanly
+    globalThis.fetch = async () => new Response('err', { status: 500 });
+    await assert.rejects(() => fetchQcew(counties, { now: new Date('2026-12-30T12:00:00Z'), retries: 0 }), /HTTP 500/);
+
+    // Truncated Content-Length fails cleanly
+    globalThis.fetch = async () => new Response('short', { status: 200, headers: { 'Content-Length': '50000' } });
+    await assert.rejects(() => fetchQcew(counties, { now: new Date('2026-12-30T12:00:00Z'), retries: 0 }), /truncated download/);
+
+    // Timeout fails cleanly
+    globalThis.fetch = async (_url, opts) => new Promise((_res, rej) => {
+      opts.signal.addEventListener('abort', () => rej(new Error('timeout aborted')));
+    });
+    await assert.rejects(() => fetchQcew(counties, { now: new Date('2026-12-30T12:00:00Z'), timeoutMs: 40, retries: 0 }), /timeout|abort/i);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  // 6. QCEW requires zero API keys and its failure isolates as stale without blocking healthy sources
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'twky-qcew-'));
+  try {
+    const sampleCfg = JSON.parse(readFileSync(path.join(ROOT, 'builds', 'sample', 'config.json'), 'utf8'));
+    const qcewOnly = {
+      ...sampleCfg,
+      counties,
+      sources: { bls_laus: false, census_acs: false, ccd_schools: false, bls_qcew: true },
+      sections: ['jobs'],
+      school_districts: [],
+    };
+    const dataFile = path.join(dir, 'data.json');
+    const r1 = await runRefresh({
+      config: qcewOnly,
+      dataFile,
+      env: {},
+      now: new Date('2026-12-30T12:00:00Z'),
+      fetchers: { qcew: async () => all },
+      log: () => {},
+      error: () => {},
+    });
+    assert.equal(r1.exitCode, 0, 'QCEW-only refresh must succeed with zero API keys');
+
+    // Failing QCEW keeps prior QCEW marked stale while healthy schools still publish (exit 2)
+    const both = {
+      ...sampleCfg,
+      counties,
+      sources: { bls_laus: false, census_acs: false, ccd_schools: true, bls_qcew: true },
+      sections: ['jobs', 'schools'],
+    };
+    const r2 = await runRefresh({
+      config: both,
+      dataFile,
+      env: {},
+      now: new Date('2027-01-05T12:00:00Z'),
+      fetchers: {
+        qcew: async () => { throw new Error('QCEW HTTP 503'); },
+        schools: async () => ({
+          ...buildSchoolMetrics('river_valley', { year: 2024, enrollment: 1540, teachers_total_fte: 110 }),
+          ...buildSchoolMetrics('meadow_unified', { year: 2024, enrollment: 1120, teachers_total_fte: 80 }),
+        }),
+      },
+      log: () => {},
+      error: () => {},
+    });
+    assert.equal(r2.exitCode, 2);
+    assert.equal(r2.metrics['fulton.qcew_jobs'].stale, true);
+    assert.equal(r2.metrics['fulton.qcew_ind.1022.jobs'].disclosed, false);
+    assert.equal(r2.metrics['fulton.qcew_ind.1022.jobs'].stale, true);
+    assert.equal(r2.metrics['schools.river_valley.enrollment'].stale, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

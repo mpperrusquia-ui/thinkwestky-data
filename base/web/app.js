@@ -53,12 +53,17 @@
       const m = /^(\d{4})-(\d{4})$/.exec(s);
       return m ? `${m[1]}–${m[2]}` : s;
     }
+    if (periodType === 'quarter') {
+      const m = /^(\d{4})-Q([1-4])$/.exec(s);
+      return m ? `Q${m[2]} ${m[1]}` : s;
+    }
     if (periodType === 'month') {
       const m = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(s);
       return m ? `${MONTHS[+m[2] - 1]} ${m[1]}` : s;
     }
     // Legacy fallback for pre-3A snapshots without period_type.
     let m;
+    if ((m = /^(\d{4})-Q([1-4])$/.exec(s))) return `Q${m[2]} ${m[1]}`;
     if ((m = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(s))) return `${MONTHS[+m[2] - 1]} ${m[1]}`;
     if ((m = /^(\d{4})-(\d{4})$/.exec(s))) return `${m[1]}–${m[2]}`;
     return s;
@@ -69,14 +74,19 @@
     if (m?.dataset === 'schools' || m?.unit === 'students' || m?.unit === 'fte' || m?.unit === 'ratio') return 'school_year';
     if (typeof m?.period === 'string') {
       if (/^\d{4}-\d{4}$/.test(m.period)) return 'year_range';
+      if (/^\d{4}-Q[1-4]$/.test(m.period)) return 'quarter';
       if (/^\d{4}-(0[1-9]|1[0-2])$/.test(m.period)) return 'month';
       if (/^\d{4}$/.test(m.period)) return 'year';
     }
     return null;
   }
 
-  // A value cell, visibly marked when stale.
+  // A value cell, visibly marked when stale or suppressed for confidentiality.
   function cell(m) {
+    if (m && m.disclosed === false) {
+      const tag = m.stale ? ' <span class="stale-tag" title="Could not be refreshed from the source at the last update; showing the last good value.">Not updated</span>' : '';
+      return `<span class="not-disclosed">Not disclosed</span>${tag}`;
+    }
     if (!m || typeof m.value !== 'number' || !Number.isFinite(m.value)) return '<span class="na">Not available</span>';
     const tag = m.stale ? ' <span class="stale-tag" title="Could not be refreshed from the source at the last update; showing the last good value.">Not updated</span>' : '';
     return `<span class="${m.stale ? 'stale' : ''}">${esc(fmt(m))}</span>${tag}`;
@@ -153,7 +163,7 @@
     const { rows, name } = csvStore[id];
     const header = ['Geography', 'Measure', 'Value', 'Unit', 'Period', 'Source', 'Source URL', 'Stale'];
     const lines = [header, ...rows.filter((r) => r.m).map(({ geo, measure, m }) =>
-      [geo, measure, m.value, m.unit, m.period, m.source, m.source_url, m.stale ? 'yes' : 'no'])];
+      [geo, measure, m.disclosed === false ? 'Not disclosed' : m.value, m.unit, m.period, m.source, m.source_url, m.stale ? 'yes' : 'no'])];
     const blob = new Blob([`${lines.map((l) => l.map((v) => csvField(v)).join(',')).join('\r\n')}\r\n`], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -273,6 +283,69 @@
     return `<p>${esc(lf.note || '')}. The rate is calculated from the combined totals.</p>
       ${table({ id: 't-region', caption: 'Labor market area, latest month', head: ['', 'Labor market area'], rows, csv, csvName: 'labor-market-area' })}
       ${asOf(csv.map((r) => r.m), 'Not seasonally adjusted.')}`;
+  }
+
+  function renderJobs() {
+    const counties = cfg.counties || [];
+    const hasAny = counties.some((c) => M(`${c.key}.qcew_jobs`) || M(`${c.key}.qcew_establishments`) || M(`${c.key}.qcew_avg_weekly_wage`));
+    if (!hasAny) return null;
+
+    const firstJobs = counties.map((c) => M(`${c.key}.qcew_jobs`)).find(Boolean);
+    const quarterLabel = firstJobs?.period ? fmtPeriod(firstJobs.period, 'quarter') : '';
+    const monthNote = firstJobs?.note ? ` (${firstJobs.note.replace(/\s+workplace jobs$/i, '')})` : '';
+
+    const totals = countyTable(
+      't-jobs-totals',
+      `All covered workplaces (private and government)${quarterLabel ? `, ${quarterLabel}` : ''}`,
+      [
+        ['qcew_establishments', 'Employers (establishments)'],
+        ['qcew_jobs', `Jobs located in county${monthNote}`],
+        ['qcew_avg_weekly_wage', 'Average weekly pay'],
+      ],
+      `${cfg.csv_prefix || 'county'}-jobs-wages`,
+    );
+
+    // Collect private-sector supersectors present for any county (own_code=5 only).
+    const indMap = new Map();
+    for (const c of counties) {
+      const prefix = `${c.key}.qcew_ind.`;
+      for (const [k, m] of Object.entries(data.metrics)) {
+        if (!k.startsWith(prefix) || !k.endsWith('.jobs')) continue;
+        const code = k.slice(prefix.length, -'.jobs'.length);
+        if (!indMap.has(code)) indMap.set(code, m.industry || code);
+      }
+    }
+    const indEntries = [...indMap.entries()].sort(([a], [b]) => a.localeCompare(b));
+    let indHtml = '';
+    const indMetrics = [];
+    if (indEntries.length) {
+      const single = counties.length === 1;
+      const head = single
+        ? ['Private-sector industry', `Jobs${monthNote}`, 'Avg. weekly pay']
+        : ['Private-sector industry', ...counties.flatMap((c) => [`${c.short_name || c.name} jobs`, `${c.short_name || c.name} pay/wk`])];
+      const rows = indEntries.map(([code, title]) => ({
+        label: title,
+        cells: counties.flatMap((c) => [M(`${c.key}.qcew_ind.${code}.jobs`), M(`${c.key}.qcew_ind.${code}.avg_weekly_wage`)]),
+      }));
+      const csv = indEntries.flatMap(([code, title]) => counties.flatMap((c) => [
+        { geo: `${c.name}, ${c.state}`, measure: `Private ${title} — Jobs`, m: M(`${c.key}.qcew_ind.${code}.jobs`) },
+        { geo: `${c.name}, ${c.state}`, measure: `Private ${title} — Average weekly pay`, m: M(`${c.key}.qcew_ind.${code}.avg_weekly_wage`) },
+      ]));
+      indMetrics.push(...csv.map((r) => r.m));
+      indHtml = table({
+        id: 't-jobs-industry',
+        caption: `Private-sector jobs and pay by industry (excludes government)${quarterLabel ? `, ${quarterLabel}` : ''}`,
+        head,
+        rows,
+        csv,
+        csvName: `${cfg.csv_prefix || 'county'}-jobs-by-industry`,
+      });
+    }
+
+    return `<p class="section-note">Jobs located at workplaces inside the county. This differs from the resident labor force in Workforce above because workers may commute across county lines or hold more than one job.</p>
+      ${totals.html}
+      ${indHtml}
+      ${asOf([...totals.metrics, ...indMetrics], 'Totals cover all private and government employers subject to unemployment insurance. The industry table covers private-sector employers only (BLS ownership code 5). Figures marked Not disclosed are suppressed by BLS for confidentiality and are not summed.')}`;
   }
 
   function renderDemographics() {
@@ -461,17 +534,19 @@
       workforce: renderWorkforce,
       history: renderHistory,
       region: renderRegion,
+      jobs: renderJobs,
       demographics: renderDemographics,
       schools: renderSchools,
     };
+    const optionalSections = new Set(['region', 'jobs']);
     for (const [name, fn] of Object.entries(sections)) {
       const el = document.querySelector(`[data-render="${name}"]`);
       if (!el) continue;
       const html = fn();
-      if (name === 'region') {
-        const regEl = document.getElementById('region');
-        const tocEl = document.getElementById('toc-region');
-        if (regEl) regEl.hidden = !html;
+      if (optionalSections.has(name)) {
+        const secEl = document.getElementById(name);
+        const tocEl = document.getElementById(`toc-${name}`);
+        if (secEl) secEl.hidden = !html;
         if (tocEl) tocEl.hidden = !html;
       }
       el.innerHTML = html || '';
@@ -523,7 +598,12 @@
     const toc = document.getElementById('embed-toc');
     const allSections = [...wrap.querySelectorAll('section[id]')];
     const hasRegion = Boolean(M('lma.labor_force'));
-    const availableSections = allSections.filter((s) => !(s.id === 'region' && !hasRegion));
+    const optionalHidden = (s) => {
+      if (s.id === 'region') return !hasRegion;
+      if (s.id === 'jobs') return !s.querySelector('[data-render="jobs"]')?.innerHTML;
+      return false;
+    };
+    const availableSections = allSections.filter((s) => !optionalHidden(s));
     const availableIds = availableSections.map((s) => s.id);
 
     const raw = new URLSearchParams(location.search).get('section');
@@ -551,8 +631,7 @@
     } else {
       for (const ctaEl of wrap.querySelectorAll('.cta')) ctaEl.hidden = false;
       for (const s of allSections) {
-        if (s.id === 'region') s.hidden = !hasRegion;
-        else s.hidden = false;
+        s.hidden = optionalHidden(s);
       }
       if (toc) toc.hidden = availableSections.length < 2;
     }

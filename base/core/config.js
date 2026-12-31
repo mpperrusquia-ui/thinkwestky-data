@@ -4,7 +4,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
-export const VALID_SECTIONS = ['workforce', 'history', 'region', 'demographics', 'schools', 'contact'];
+export const VALID_SECTIONS = ['workforce', 'history', 'region', 'jobs', 'demographics', 'schools', 'contact'];
 export const DEFAULT_CHART_COLORS = ['#2f5fb3', '#e0303c', '#16998a', '#c27c0e', '#7b4fa2', '#2e7d32'];
 
 export const DEFAULT_THEME = {
@@ -33,6 +33,8 @@ export const DEFAULT_VALIDATION = {
   median_home_value_max: 5_000_000,
   student_teacher_ratio_min: 3,
   student_teacher_ratio_max: 40,
+  qcew_weekly_wage_min: 100,
+  qcew_weekly_wage_max: 10_000,
   drift: {
     labor_force_pct: 0.50,
     population_pct: 0.25,
@@ -42,6 +44,8 @@ export const DEFAULT_VALIDATION = {
     school_count_pct: 0.50,
     school_ratio_pct: 0.75,
     annual_rate_points: 2.0,
+    qcew_count_pct: 0.50,
+    qcew_wage_pct: 0.40,
   },
 };
 
@@ -61,6 +65,7 @@ const SECTION_REQUIRED_SOURCE = {
   workforce: 'bls_laus',
   history: 'bls_laus',
   region: 'bls_laus',
+  jobs: 'bls_qcew',
   demographics: 'census_acs',
   schools: 'ccd_schools',
 };
@@ -256,9 +261,9 @@ export function validateConfig(cfg, { buildDir = null } = {}) {
 
   // Sources
   if (!isPlainObject(cfg.sources)) {
-    errors.push('sources: must be an object with boolean flags (bls_laus, census_acs, ccd_schools)');
+    errors.push('sources: must be an object with boolean flags (bls_laus, census_acs, ccd_schools, bls_qcew)');
   } else {
-    const knownSources = ['bls_laus', 'census_acs', 'ccd_schools'];
+    const knownSources = ['bls_laus', 'census_acs', 'ccd_schools', 'bls_qcew'];
     for (const k of Object.keys(cfg.sources)) {
       if (!knownSources.includes(k)) {
         errors.push(`sources.${k}: unknown data source`);
@@ -624,6 +629,7 @@ export function validateConfig(cfg, { buildDir = null } = {}) {
         ['per_capita_income_min', 'per_capita_income_max'],
         ['median_home_value_min', 'median_home_value_max'],
         ['student_teacher_ratio_min', 'student_teacher_ratio_max'],
+        ['qcew_weekly_wage_min', 'qcew_weekly_wage_max'],
       ];
       const merged = { ...DEFAULT_VALIDATION, ...cfg.validation };
       for (const [k, v] of Object.entries(cfg.validation)) {

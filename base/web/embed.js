@@ -13,9 +13,10 @@
   const SECTION_TITLES = Object.assign(Object.create(null), {
     workforce: 'Workforce',
     history: 'Unemployment history',
+    region: 'Labor market area',
+    jobs: 'Jobs and wages',
     demographics: 'Demographics',
     schools: 'Schools',
-    region: 'Labor market area',
     contact: 'Contact',
   });
 

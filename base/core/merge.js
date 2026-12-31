@@ -22,7 +22,7 @@ export function figuresChanged(previous, next) {
     const a = previous[k];
     const b = next[k];
     if (!a || !b) return true;
-    if (a.value !== b.value || a.unit !== b.unit || a.period !== b.period) return true;
+    if (a.value !== b.value || a.unit !== b.unit || a.period !== b.period || Boolean(a.disclosed === false) !== Boolean(b.disclosed === false)) return true;
   }
   return false;
 }
