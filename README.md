@@ -60,7 +60,7 @@ Urban/NCES           (base/core + adapters)                                     
 | Path | What it is |
 |---|---|
 | `base/core/` | Config loader/validator, HTTP + redaction, validation (`period_type`, bounds, drift, overrides), merging, refresh orchestrator, and static site builder (`_site/`) |
-| `base/adapters/` | Modular source adapters: `bls-laus.js`, `census-acs.js` (5-digit FIPS, grouped by state), and `ccd-schools.js` (grouped by state) |
+| `base/adapters/` | Modular source adapters: `bls-laus.js`, `bls-qcew.js`, `census-lodes.js`, `census-popest.js`, `census-acs.js`, and `ccd-schools.js` (5-digit FIPS, grouped by state) |
 | `base/web/` | Unbranded page template, embed template and loader (`embed/v1/`), renderer (`app.js`), neutral default styles (`style.css`), O2-safe auto-hashed service worker template (`sw.js`), and `robots.txt` |
 | `builds/fulton-hickman/` | The EDP build: `config.json`, `assets/` (logo, Montserrat font + OFL license, icons), `data/data.json` (**generated — don't edit by hand**), `data/sites.json` (reserved), `labor-market-area.json`, `validation-overrides.json`, `make-icons.js` |
 | `builds/sample/` | Unbranded sample build with fictional counties and synthetic data for testing only (never published) |
@@ -72,6 +72,7 @@ Urban/NCES           (base/core + adapters)                                     
 | `.github/workflows/pages.yml` | Runs `npm run build` into `_site/` and publishes only the EDP site and `/data/data.json` to GitHub Pages |
 | `docs/ThinkWestKYupdate.md` | Full project documentation |
 | `docs/EMBED.md` | Guide for embedding the tool on another website (snippets, WordPress, CSP) |
+| `docs/ADDING-A-SOURCE.md` | Developer guide for adding an optional data source adapter to `base/` |
 
 ---
 
@@ -81,7 +82,10 @@ Urban/NCES           (base/core + adapters)                                     
 |---|---|---|
 | Labor force, employed, unemployed, unemployment rate (county, latest month) | BLS Local Area Unemployment Statistics | Automatically, monthly |
 | Unemployment rate annual averages (county, Kentucky, U.S.) | BLS LAUS | Automatically, monthly |
-| Population, age, income, poverty, home value, education | Census American Community Survey 5-year | Automatically; the data itself changes once a year (December) |
+| Workplace jobs, employers, weekly pay, and private industries | BLS Quarterly Census of Employment and Wages (QCEW, no key) | Automatically, quarterly |
+| Workplace commuting (resident vs. outside workers, top home counties) | Census LEHD LODES 8 (no key) | Automatically, yearly (skips download when current) |
+| Annual July 1 population estimates, births, deaths, and net migration | Census Population Estimates Program (no key) | Automatically, yearly (replaces all years atomically) |
+| Population (5-year ACS average), age, income, poverty, home value, education | Census American Community Survey 5-year | Automatically; the data itself changes once a year (December) |
 | School enrollment and teachers | NCES Common Core of Data, via the Urban Institute | Automatically; the data changes about once a year |
 | Regional labor market area | BLS LAUS | **Not shown yet.** Waiting on the county list (below) |
 | Contact details, branding, wording, counties, sections | `builds/fulton-hickman/config.json` | By hand (rebuilt via `npm run build`) |

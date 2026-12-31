@@ -219,13 +219,13 @@ function renderSourcesItems(config, { externalBlank = false } = {}) {
     sourceItems.push(`        <li><a href="https://www.bls.gov/lau/"${blankAttrs}>U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics</a>. ${esc(blsNote)}</li>`);
   }
   if (config.sources.bls_qcew) {
-    sourceItems.push(`        <li><a href="https://www.bls.gov/cew/"${blankAttrs}>U.S. Bureau of Labor Statistics, Quarterly Census of Employment and Wages</a>. Covers jobs located at workplaces in the county.</li>`);
+    sourceItems.push(`        <li id="src-qcew" hidden><a href="https://www.bls.gov/cew/"${blankAttrs}>U.S. Bureau of Labor Statistics, Quarterly Census of Employment and Wages</a>. Covers jobs located at workplaces in the county.</li>`);
   }
   if (config.sources.census_lodes) {
-    sourceItems.push(`        <li><a href="https://lehd.ces.census.gov/data/"${blankAttrs}>U.S. Census Bureau, LEHD Origin-Destination Employment Statistics (LODES 8)</a>. Workplace commuting estimates for jobs located in the county.</li>`);
+    sourceItems.push(`        <li id="src-lodes" hidden><a href="https://lehd.ces.census.gov/data/"${blankAttrs}>U.S. Census Bureau, LEHD Origin-Destination Employment Statistics (LODES 8)</a>. Workplace commuting estimates for jobs located in the county.</li>`);
   }
   if (config.sources.census_popest) {
-    sourceItems.push(`        <li><a href="https://www.census.gov/programs-surveys/popest.html"${blankAttrs}>U.S. Census Bureau, Population Estimates Program</a>. Annual July 1 population estimates and components of change.</li>`);
+    sourceItems.push(`        <li id="src-popest" hidden><a href="https://www.census.gov/programs-surveys/popest.html"${blankAttrs}>U.S. Census Bureau, Population Estimates Program</a>. Annual July 1 population estimates and components of change.</li>`);
   }
   if (config.sources.census_acs) {
     sourceItems.push(`        <li><a href="https://www.census.gov/programs-surveys/acs"${blankAttrs}>U.S. Census Bureau, American Community Survey 5-Year Estimates</a><span id="acs-vintage"></span>.</li>`);

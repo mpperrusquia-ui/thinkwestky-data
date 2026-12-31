@@ -676,6 +676,7 @@
       schools: renderSchools,
     };
     const optionalSections = new Set(['region', 'jobs', 'commuting', 'population']);
+    const optionalSourceIds = { jobs: 'src-qcew', commuting: 'src-lodes', population: 'src-popest' };
     for (const [name, fn] of Object.entries(sections)) {
       const el = document.querySelector(`[data-render="${name}"]`);
       if (!el) continue;
@@ -683,8 +684,10 @@
       if (optionalSections.has(name)) {
         const secEl = document.getElementById(name);
         const tocEl = document.getElementById(`toc-${name}`);
+        const srcEl = optionalSourceIds[name] ? document.getElementById(optionalSourceIds[name]) : null;
         if (secEl) secEl.hidden = !html;
         if (tocEl) tocEl.hidden = !html;
+        if (srcEl) srcEl.hidden = !html;
       }
       el.innerHTML = html || '';
     }

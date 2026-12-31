@@ -18,10 +18,13 @@
   ],
   "sources": {
     "bls_laus": true,
+    "bls_qcew": true,
+    "census_lodes": true,
+    "census_popest": true,
     "census_acs": true,
     "ccd_schools": true
   },
-  "sections": ["workforce", "history", "region", "demographics", "schools", "contact"],
+  "sections": ["workforce", "history", "region", "jobs", "commuting", "population", "demographics", "schools", "contact"],
   "files": {
     "data": "data/data.json",
     "overrides": "validation-overrides.json",

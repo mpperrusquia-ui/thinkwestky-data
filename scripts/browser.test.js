@@ -9,6 +9,10 @@ import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { buildSite } from '../base/core/build.js';
+import { parseQcewCsv } from '../base/adapters/bls-qcew.js';
+import { aggregateLodesGzipStream, buildLodesMetrics, parseCountyNamesTxt } from '../base/adapters/census-lodes.js';
+import { decodePopestBuffer, parsePopestCsv } from '../base/adapters/census-popest.js';
+import { Readable } from 'node:stream';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FIXTURE_DATA_PATH = path.join(ROOT, 'scripts/fixtures/data-2026-12-05.json');
@@ -2071,5 +2075,311 @@ test('F1: embed respects WordPress 650px column, classic theme column, owner max
       assert.deepEqual(exceptions, []);
       assert.deepEqual(consoleErrors, []);
     });
+  });
+});
+
+// ---------------------------------------------------------------- Stage 3C data-source browser tests
+
+async function buildRecorded3cMetrics() {
+  const counties = [
+    { key: 'fulton', name: 'Fulton County', state: 'KY', fips: '21075' },
+    { key: 'hickman', name: 'Hickman County', state: 'KY', fips: '21105' },
+  ];
+  const fCsv = fs.readFileSync(path.join(ROOT, 'scripts/fixtures/qcew-21075-2026q2-recorded.csv'), 'utf8');
+  const hCsv = fs.readFileSync(path.join(ROOT, 'scripts/fixtures/qcew-21105-2026q2-recorded.csv'), 'utf8');
+  const qcew = { ...parseQcewCsv(fCsv, counties[0], 2026, 2), ...parseQcewCsv(hCsv, counties[1], 2026, 2) };
+
+  const mainGz = fs.readFileSync(path.join(ROOT, 'scripts/fixtures/lodes-ky-main-2024-recorded-excerpt.csv.gz'));
+  const auxGz = fs.readFileSync(path.join(ROOT, 'scripts/fixtures/lodes-ky-aux-2024-recorded-excerpt.csv.gz'));
+  const names = parseCountyNamesTxt(fs.readFileSync(path.join(ROOT, 'scripts/fixtures/national-county-2020-recorded-excerpt.txt'), 'utf8'));
+  const stats = new Map(counties.map((c) => [c.fips, { total: 0, residents: 0, byHome: new Map() }]));
+  const fipsSet = new Set(counties.map((c) => c.fips));
+  await aggregateLodesGzipStream(Readable.from([mainGz]), fipsSet, stats);
+  await aggregateLodesGzipStream(Readable.from([auxGz]), fipsSet, stats);
+  const lodes = buildLodesMetrics(2024, counties, stats, names);
+
+  const popBuf = fs.readFileSync(path.join(ROOT, 'scripts/fixtures/popest-2025-recorded-excerpt.csv'));
+  const popest = parsePopestCsv(decodePopestBuffer(popBuf), counties, 2025);
+  return { qcew, lodes, popest };
+}
+
+test('3C page & embed: all 3 new sources on, each alone, all off, CSV, print, stale tags, and cross-site embeds at 320/375/768/1280px', async () => {
+  const { qcew, lodes, popest } = await buildRecorded3cMetrics();
+  const baseData = JSON.parse(FIXTURE_DATA);
+  const fullData = { ...baseData, metrics: { ...baseData.metrics, ...qcew, ...lodes, ...popest } };
+  let activeData = fullData;
+
+  await withTestBrowser(
+    makeStaticHandler({ getData: () => ({ body: JSON.stringify(activeData) }) }),
+    async ({ baseUrl: edpUrl, cdp, sessionId, evalPage, navigate, setViewport, exceptions, consoleErrors }) => {
+      // 1. All 3 new sources ON at 320, 375, 768, and 1280px + print + CSV Not disclosed check
+      for (const [w, h, mobile] of [[320, 812, true], [375, 812, true], [768, 900, false], [1280, 900, false]]) {
+        await setViewport(w, h, mobile);
+        await navigate(`${edpUrl}/`, 800);
+        const snap = await evalPage(`(() => ({
+          scrollW: document.documentElement.scrollWidth,
+          innerW: window.innerWidth,
+          jobsVisible: !document.getElementById('jobs').hidden,
+          commVisible: !document.getElementById('commuting').hidden,
+          popVisible: !document.getElementById('population').hidden,
+          jobsText: document.getElementById('jobs').innerText,
+          commText: document.getElementById('commuting').innerText,
+          popText: document.getElementById('population').innerText,
+          demoPopLabel: document.querySelector('#t-demographics tbody tr:first-child th')?.textContent?.trim(),
+          srcVisible: ['src-qcew', 'src-lodes', 'src-popest'].every((id) => !document.getElementById(id).hidden),
+        }))()`);
+        assert.ok(snap.scrollW <= snap.innerW + 2, `Overflow at ${w}px: ${snap.scrollW} > ${snap.innerW}`);
+        assert.equal(snap.jobsVisible, true);
+        assert.equal(snap.commVisible, true);
+        assert.equal(snap.popVisible, true);
+        assert.equal(snap.srcVisible, true);
+        assert.match(snap.jobsText, /2,284/);
+        assert.match(snap.jobsText, /\$895/);
+        assert.match(snap.jobsText, /Not disclosed/);
+        assert.match(snap.jobsText, /private-sector/i);
+        assert.match(snap.commText, /2,120/);
+        assert.match(snap.commText, /Obion County, TN/);
+        assert.match(snap.commText, /estimates/i);
+        assert.match(snap.popText, /6,510/);
+        assert.match(snap.popText, /6,218/);
+        assert.match(snap.popText, /\+4/);
+        assert.equal(snap.demoPopLabel, 'Population (ACS 5-year average)');
+      }
+
+      // Check QCEW industry CSV exports "Not disclosed" (never 0) and print layout works
+      const csvText = await evalPage(`(async () => {
+        let blob;
+        const orig = URL.createObjectURL;
+        URL.createObjectURL = (b) => { blob = b; return 'blob:3c'; };
+        document.querySelector('[data-csv="t-jobs-industry"]').click();
+        URL.createObjectURL = orig;
+        return blob.text();
+      })()`);
+      assert.match(csvText, /Not disclosed/);
+      assert.doesNotMatch(csvText, /Information — Jobs,0,/);
+
+      await cdp.send('Emulation.setEmulatedMedia', { media: 'print' }, sessionId);
+      await sleep(200);
+      const printText = await evalPage(`document.body.innerText`);
+      assert.match(printText, /Jobs and wages/);
+      assert.match(printText, /Commuting/);
+      assert.match(printText, /Population estimates/);
+      await cdp.send('Emulation.setEmulatedMedia', { media: 'screen' }, sessionId);
+
+      // 2. Each new source ON alone + all 3 OFF (pre-refresh data.json)
+      for (const [label, extra, expectedVis] of [
+        ['jobs only', qcew, { jobs: true, commuting: false, population: false }],
+        ['commuting only', lodes, { jobs: false, commuting: true, population: false }],
+        ['population only', popest, { jobs: false, commuting: false, population: true }],
+        ['all 3 off/absent', {}, { jobs: false, commuting: false, population: false }],
+      ]) {
+        activeData = { ...baseData, metrics: { ...baseData.metrics, ...extra } };
+        await navigate(`${edpUrl}/`, 700);
+        const vis = await evalPage(`({
+          jobs: !document.getElementById('jobs').hidden,
+          commuting: !document.getElementById('commuting').hidden,
+          population: !document.getElementById('population').hidden,
+          demoPopLabel: document.querySelector('#t-demographics tbody tr:first-child th')?.textContent?.trim(),
+        })`);
+        assert.deepEqual({ jobs: vis.jobs, commuting: vis.commuting, population: vis.population }, expectedVis, `Failed visibility for ${label}`);
+        if (!expectedVis.population) assert.equal(vis.demoPopLabel, 'Population');
+      }
+
+      // 3. Cross-site embeds (127.0.0.1 vs localhost) for jobs, commuting, and population with stale tags
+      const staleFull = JSON.parse(JSON.stringify(fullData));
+      staleFull.metrics['fulton.qcew_jobs'].stale = true;
+      staleFull.metrics['fulton.lodes_jobs_total'].stale = true;
+      staleFull.metrics['fulton.popest.2025'].stale = true;
+      activeData = staleFull;
+
+      await withPartnerSite((req, res) => {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        const sec = new URL(req.url, 'http://localhost').searchParams.get('s') || 'jobs';
+        res.end(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body style="margin:0;">
+          <div id="slot" data-county-data="thinkwestky" data-section="${sec}"></div>
+          <script src="${edpUrl}/embed/v1/embed.js" async></script>
+        </body></html>`);
+      }, async (partnerUrl) => {
+        await setViewport(1280, 900, false);
+        for (const sec of ['jobs', 'commuting', 'population']) {
+          await navigate(`${partnerUrl}/?s=${sec}`, 1000);
+          await waitForIframeHeights(evalPage, 1);
+          const inner = await evalInCrossSiteFrame(cdp, sessionId, (u) => u.includes(`section=${sec}`), `({
+            scrollH: document.documentElement.scrollHeight,
+            clientH: document.documentElement.clientHeight,
+            staleTags: document.querySelectorAll('#${sec} .stale-tag').length,
+            asofCount: document.querySelectorAll('#${sec} .asof').length,
+          })`);
+          assert.ok(inner.scrollH <= inner.clientH + 2, `Embed ${sec} has inner scrollbar (${inner.scrollH} > ${inner.clientH})`);
+          assert.ok(inner.staleTags >= 1, `Embed ${sec} missing Not updated tag`);
+          assert.equal(inner.asofCount, 1, `Embed ${sec} missing inline Source line`);
+        }
+      });
+
+      assert.deepEqual(exceptions, []);
+      assert.deepEqual(consoleErrors, []);
+    },
+  );
+});
+
+test('3C one-county build with long names, sample build with all 6 sources, and upgrade from 77c07e1 -> offline', async () => {
+  // 1. One-county build with very long county & industry names
+  const customDir = fs.mkdtempSync(path.join(os.tmpdir(), 'twky-3c-1co-'));
+  try {
+    const bDir = path.join(customDir, 'build');
+    const outDir = path.join(customDir, 'site');
+    fs.cpSync(SAMPLE_BUILD_DIR, bDir, { recursive: true });
+    const cfg = JSON.parse(fs.readFileSync(path.join(bDir, 'config.json'), 'utf8'));
+    cfg.counties = [{
+      key: 'longco',
+      name: 'Prince of Wales-Hyder Census Area, Sample Region',
+      short_name: 'Prince of Wales-Hyder',
+      state: 'XX',
+      fips: '99001',
+    }];
+    cfg.school_districts = [cfg.school_districts[0]];
+    fs.writeFileSync(path.join(bDir, 'config.json'), JSON.stringify(cfg, null, 2));
+
+    const sampleData = JSON.parse(fs.readFileSync(path.join(SAMPLE_BUILD_DIR, 'data/data.json'), 'utf8'));
+    const oneCoMetrics = {};
+    for (const [k, m] of Object.entries(sampleData.metrics)) {
+      if (k.startsWith('river.')) {
+        const nextKey = `longco.${k.slice('river.'.length)}`;
+        const copy = { ...m };
+        if (nextKey.includes('.qcew_ind.1013.')) {
+          copy.industry = 'Advanced Aerospace, Precision Manufacturing, and Industrial Equipment Production';
+        }
+        oneCoMetrics[nextKey] = copy;
+      } else if (!k.startsWith('meadow.') && !k.startsWith('schools.meadow_unified.')) {
+        oneCoMetrics[k] = m;
+      }
+    }
+    const oneCoDataText = JSON.stringify({ ...sampleData, metrics: oneCoMetrics }, null, 2);
+    fs.writeFileSync(path.join(bDir, 'data/data.json'), oneCoDataText);
+    buildSite({ buildDir: bDir, outDir });
+
+    await withTestBrowser(
+      makeStaticHandler({ siteDir: outDir, getData: () => ({ body: oneCoDataText }) }),
+      async ({ baseUrl, evalPage, navigate, setViewport, exceptions, consoleErrors }) => {
+        for (const [w, h, mobile] of [[320, 812, true], [1280, 900, false]]) {
+          await setViewport(w, h, mobile);
+          await navigate(`${baseUrl}/`, 800);
+          const st = await evalPage(`({
+            scrollW: document.documentElement.scrollWidth,
+            innerW: window.innerWidth,
+            text: document.body.innerText,
+          })`);
+          assert.ok(st.scrollW <= st.innerW + 2, `1-county long-name overflow at ${w}px: ${st.scrollW} > ${st.innerW}`);
+          assert.match(st.text, /Prince of Wales-Hyder Census Area/);
+          assert.match(st.text, /Advanced Aerospace, Precision Manufacturing/);
+          assert.match(st.text, /Not disclosed/);
+        }
+        assert.deepEqual(exceptions, []);
+        assert.deepEqual(consoleErrors, []);
+      },
+    );
+  } finally {
+    fs.rmSync(customDir, { recursive: true, force: true });
+  }
+
+  // 2. Sample build with all 6 synthetic sources at 375px and 1280px
+  const sampleDataText = fs.readFileSync(path.join(BUILT_SAMPLE_DIR, 'data/data.json'), 'utf8');
+  await withTestBrowser(
+    makeStaticHandler({ siteDir: BUILT_SAMPLE_DIR, getData: () => ({ body: sampleDataText }) }),
+    async ({ baseUrl, evalPage, navigate, setViewport, exceptions, consoleErrors }) => {
+      for (const [w, h, mobile] of [[375, 812, true], [1280, 900, false]]) {
+        await setViewport(w, h, mobile);
+        await navigate(`${baseUrl}/`, 800);
+        const st = await evalPage(`({
+          scrollW: document.documentElement.scrollWidth,
+          innerW: window.innerWidth,
+          text: document.body.innerText,
+        })`);
+        assert.ok(st.scrollW <= st.innerW + 2, `Sample build overflow at ${w}px`);
+        assert.match(st.text, /Sample data/);
+        assert.match(st.text, /Not disclosed/);
+        assert.match(st.text, /Summit County, XX/);
+        assert.match(st.text, /-18/);
+      }
+      assert.deepEqual(exceptions, []);
+      assert.deepEqual(consoleErrors, []);
+    },
+  );
+
+  // 3. Returning visitor upgrading from live 77c07e1 (v-c6af0c9b732e) to Stage 3C -> offline
+  const { qcew, lodes, popest } = await buildRecorded3cMetrics();
+  const v1Data = FIXTURE_DATA;
+  const v2Obj = JSON.parse(makeV2Data());
+  v2Obj.metrics = { ...v2Obj.metrics, ...qcew, ...lodes, ...popest };
+  const v2Data = JSON.stringify(v2Obj);
+
+  const live3bSw = `
+    const VERSION = 'v-c6af0c9b732e';
+    const PROJECT_ID = 'thinkwestky';
+    const SCOPE_PATH = new URL(self.registration.scope).pathname.replace(/^\\/|\\/$/g, '');
+    const SCOPE_KEY = SCOPE_PATH ? encodeURIComponent(SCOPE_PATH).replace(/:/g, '_') : 'root';
+    const SHELL_CACHE = PROJECT_ID + '::' + SCOPE_KEY + '::shell::' + VERSION;
+    const DATA_CACHE = PROJECT_ID + '::' + SCOPE_KEY + '::data';
+    const scoped = (p) => new URL(p, self.registration.scope).href;
+    const DATA_URL = scoped('data/data.json');
+    self.addEventListener('install', (e) => {
+      e.waitUntil(Promise.all([
+        caches.open(SHELL_CACHE).then((c) => c.addAll(['./', 'index.html', 'embed/v1/', 'assets/css/style.css', 'assets/css/theme.css', 'assets/js/app.js', 'assets/site-config.json'].map((p) => new Request(scoped(p), { cache: 'reload' })))),
+        caches.open(DATA_CACHE).then((c) => fetch(DATA_URL, { cache: 'no-cache' }).then((r) => r.ok && c.put(DATA_URL, r))),
+      ]).then(() => self.skipWaiting()));
+    });
+    self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+    self.addEventListener('fetch', (e) => {
+      const u = new URL(e.request.url);
+      if (u.origin !== self.location.origin) return;
+      if (u.href.split('?')[0] === DATA_URL) {
+        e.respondWith(caches.open(DATA_CACHE).then((c) => c.match(DATA_URL).then((hit) => hit || fetch(e.request))));
+        return;
+      }
+      e.respondWith(caches.open(SHELL_CACHE).then((c) => c.match(e.request, { ignoreSearch: true }).then((hit) => hit || fetch(e.request))));
+    });
+  `;
+  let stage = '3b';
+  let offline = false;
+  const handler = makeStaticHandler({
+    isOffline: () => offline,
+    getData: () => ({ body: stage === '3b' ? v1Data : v2Data }),
+    headersFor: (rel) => (rel === 'sw.js' ? { 'Cache-Control': 'no-cache' } : { 'Cache-Control': 'public, max-age=600' }),
+    overrideFile: (rel) => (stage === '3b' && rel === 'sw.js' ? { body: live3bSw } : null),
+  });
+
+  await withTestBrowser(handler, async ({ baseUrl, evalPage, navigate, exceptions, consoleErrors }) => {
+    await navigate(`${baseUrl}/`, 1000);
+    assert.ok((await evalPage(`caches.keys()`)).includes('thinkwestky::root::shell::v-c6af0c9b732e'));
+
+    stage = '3c';
+    await navigate(`${baseUrl}/`, 800);
+    await evalPage(`(async () => {
+      const deadline = Date.now() + 6000;
+      while (Date.now() < deadline) {
+        const keys = await caches.keys();
+        if (keys.includes('thinkwestky::root::shell::${EDP_BUILD_INFO.version}') && !keys.includes('thinkwestky::root::shell::v-c6af0c9b732e')) return;
+        await new Promise((r) => setTimeout(r, 150));
+      }
+    })()`);
+    await navigate(`${baseUrl}/`, 800);
+    const afterKeys = await evalPage(`caches.keys()`);
+    assert.ok(afterKeys.includes(`thinkwestky::root::shell::${EDP_BUILD_INFO.version}`));
+    assert.ok(!afterKeys.includes('thinkwestky::root::shell::v-c6af0c9b732e'));
+
+    offline = true;
+    await navigate(`${baseUrl}/`, 800);
+    const offMain = await evalPage(`document.body.innerText`);
+    assert.match(offMain, /2,777/);
+    assert.match(offMain, /2,284/);
+    assert.match(offMain, /Obion County, TN/);
+    assert.match(offMain, /6,218/);
+
+    await navigate(`${baseUrl}/embed/v1/?section=jobs`, 800);
+    const offEmbed = await evalPage(`document.body.innerText`);
+    assert.match(offEmbed, /2,284/);
+    assert.match(offEmbed, /Not disclosed/);
+    assert.deepEqual(exceptions, []);
+    assert.deepEqual(consoleErrors, []);
   });
 });

@@ -56,9 +56,12 @@ Add `data-section="..."` to display a single topic:
 | `data-section` value | What it shows |
 |---|---|
 | *(omitted)* | Every section turned on for this site |
-| `workforce` | Latest monthly labor force, employed, unemployed, and unemployment rate |
+| `workforce` | Latest monthly resident labor force, employed, unemployed, and unemployment rate |
 | `history` | Multi-year annual unemployment rate chart and comparison table |
-| `demographics` | Census population, age, income, poverty, housing value, and education |
+| `jobs` | Quarterly jobs located at county workplaces, employers, average weekly pay, and private-sector industries *(if enabled)* |
+| `commuting` | Workplace commuting estimates: resident vs. outside workers and top home counties *(if enabled)* |
+| `population` | Annual July 1 population estimates since 2020 with births, deaths, and net migration *(if enabled)* |
+| `demographics` | Census 5-year ACS population, age, income, poverty, housing value, and education |
 | `schools` | Public school district enrollment, teachers (FTE), and student-teacher ratios |
 | `contact` | Contact details *(only available if the site's configuration turns contact on for embeds)* |
 
@@ -100,29 +103,32 @@ third-party scripts, paste this plain `<iframe>` instead:
 ```
 
 To show only one section, add `?section=NAME` to the `src` address and pick a
-`height` from the table below (for example, `height="920"` for `workforce` on a
-wide page, or `height="1400"` to avoid scrolling on narrow phones):
+`height` from the table below (for example, `height="1000"` for `workforce` on a
+wide page, or `height="1640"` to avoid scrolling on narrow phones):
 
 ```html
 <iframe
   src="https://SITE/embed/v1/?section=workforce"
   title="County Data — Workforce"
   width="100%"
-  height="920"
+  height="1000"
   loading="lazy"
   style="border: 0; max-width: 100%;">
 </iframe>
 ```
 
-### Suggested plain iframe heights (two-county build)
+### Suggested plain iframe heights (two-county build, all six sources enabled)
 
 | `src` path | Typical height on desktop (1,280 px) | Typical height on phone (360 px) | Suggested `height` |
 |---|---|---|---|
-| `embed/v1/` (all sections) | ~3,170 px | ~3,870 px | `1200` *(scrollable)* or `3200` |
-| `embed/v1/?section=workforce` | ~890 px | ~1,370 px | `920` *(or `1400` on narrow columns)* |
-| `embed/v1/?section=history` | ~1,440 px | ~1,405 px | `1460` |
-| `embed/v1/?section=demographics` | ~910 px | ~1,365 px | `940` *(or `1400` on narrow columns)* |
-| `embed/v1/?section=schools` | ~735 px | ~1,140 px | `760` *(or `1160` on narrow columns)* |
+| `embed/v1/` (all sections) | ~6,225 px | ~8,125 px | `1200` *(scrollable)* or `6300` |
+| `embed/v1/?section=workforce` | ~970 px | ~1,605 px | `1000` *(or `1640` on narrow columns)* |
+| `embed/v1/?section=history` | ~1,525 px | ~1,640 px | `1560` *(or `1680` on narrow columns)* |
+| `embed/v1/?section=jobs` | ~1,390 px | ~2,250 px | `1420` *(or `2280` on narrow columns)* |
+| `embed/v1/?section=commuting` | ~1,500 px | ~2,170 px | `1530` *(or `2200` on narrow columns)* |
+| `embed/v1/?section=population` | ~1,200 px | ~1,760 px | `1230` *(or `1790` on narrow columns)* |
+| `embed/v1/?section=demographics` | ~995 px | ~1,620 px | `1020` *(or `1650` on narrow columns)* |
+| `embed/v1/?section=schools` | ~900 px | ~1,375 px | `930` *(or `1410` on narrow columns)* |
 
 Set `title` to a clear description of the data (for example,
 `"Fulton & Hickman County Data — Workforce"`). Because this fallback does not
