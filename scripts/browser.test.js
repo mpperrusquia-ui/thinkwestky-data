@@ -2003,3 +2003,73 @@ test('E5: unknown section names (including constructor/toString) never leak prot
     });
   });
 });
+
+test('F1: embed respects WordPress 650px column, classic theme column, owner max-width, and centered flex page-builder column', async () => {
+  const layouts = [
+    {
+      id: 'wp-650',
+      css: '.is-layout-constrained > :where(:not(.alignleft):not(.alignright):not(.alignfull)) { max-width: 650px; margin-left: auto; margin-right: auto; }',
+      wrapClass: 'is-layout-constrained',
+      expectedMin: 646,
+      expectedMax: 654,
+    },
+    {
+      id: 'classic-720',
+      css: '.classic-main { max-width: 720px; margin: 0 auto; }',
+      wrapClass: 'classic-main',
+      expectedMin: 716,
+      expectedMax: 724,
+    },
+    {
+      id: 'owner-maxw',
+      css: '[data-county-data] { max-width: 520px; }',
+      wrapClass: 'plain-wrap',
+      expectedMin: 516,
+      expectedMax: 524,
+    },
+    {
+      id: 'flex-col-center',
+      css: '.builder-col { display: flex; flex-direction: column; align-items: center; width: 1000px; }',
+      wrapClass: 'builder-col',
+      expectedMin: 990,
+      expectedMax: 1004,
+    },
+  ];
+
+  await withTestBrowser(makeStaticHandler(), async ({ baseUrl: edpUrl, cdp, sessionId, evalPage, navigate, setViewport, exceptions, consoleErrors }) => {
+    await withPartnerSite((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      const u = new URL(req.url, 'http://localhost');
+      const key = u.searchParams.get('case') || 'wp-650';
+      const item = layouts.find((l) => l.id === key) || layouts[0];
+      res.end(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>
+        body { margin: 0; }
+        ${item.css}
+      </style></head><body>
+        <div class="${item.wrapClass}">
+          <p id="prose">Partner article text</p>
+          <div id="slot" data-county-data="thinkwestky" data-section="workforce"></div>
+        </div>
+        <script src="${edpUrl}/embed/v1/embed.js" async></script>
+      </body></html>`);
+    }, async (partnerUrl) => {
+      await setViewport(1280, 900, false);
+      for (const item of layouts) {
+        await navigate(`${partnerUrl}/?case=${item.id}`, 1000);
+        await waitForIframeHeights(evalPage, 1);
+        const w = await evalPage(`Math.round(document.querySelector('#slot iframe').getBoundingClientRect().width)`);
+        const inner = await evalInCrossSiteFrame(cdp, sessionId, (u) => u.startsWith(`${edpUrl}/embed/v1/`), `({
+          scrollH: document.documentElement.scrollHeight,
+          clientH: document.documentElement.clientHeight,
+        })`);
+        assert.ok(
+          w >= item.expectedMin && w <= item.expectedMax,
+          `${item.id}: expected embed width in [${item.expectedMin}, ${item.expectedMax}], got ${w}px`,
+        );
+        assert.ok(inner.scrollH <= inner.clientH + 2, `${item.id}: inner scrollbar (${inner.scrollH} > ${inner.clientH})`);
+      }
+      assert.deepEqual(exceptions, []);
+      assert.deepEqual(consoleErrors, []);
+    });
+  });
+});

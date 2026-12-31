@@ -101,10 +101,9 @@
     if (el.getAttribute('data-county-data-mounted') === '1') return;
     el.setAttribute('data-county-data-mounted', '1');
     el.style.setProperty('display', 'block', 'important');
-    if (!el.style.width) el.style.setProperty('width', '100%', 'important');
-    el.style.setProperty('max-width', '100%', 'important');
     el.style.setProperty('min-width', '0', 'important');
     el.style.setProperty('flex', '1 1 auto', 'important');
+    el.style.setProperty('align-self', 'stretch', 'important');
     el.style.setProperty('box-sizing', 'border-box', 'important');
 
     const rawSection = (el.getAttribute('data-section') || '').trim();

@@ -30,7 +30,8 @@ For the Fulton & Hickman County page, the snippet is:
 *(Putting the build ID in `data-county-data="..."` lets two different county
 builds appear on the same web page without mixing up their data. Leaving the
 value blank — `<div data-county-data></div>` — still works when a page shows
-only one build.)*
+only one build. Note: if the build ID is misspelled or does not match the
+loaded script, nothing will appear on the page.)*
 
 **What this does:**
 
