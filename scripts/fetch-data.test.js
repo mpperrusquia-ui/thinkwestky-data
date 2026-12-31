@@ -13,6 +13,7 @@ import { runRefresh } from '../base/core/refresh.js';
 import { buildSite } from '../base/core/build.js';
 import { buildBlsMetrics as _buildBlsMetrics, buildLmaMetrics, fetchBls, indexSeries, lausSeriesId } from '../base/adapters/bls-laus.js';
 import { fetchQcew, parseQcewCsv } from '../base/adapters/bls-qcew.js';
+import { aggregateLodesGzipStream, fetchLodes, parseCountyNamesTxt } from '../base/adapters/census-lodes.js';
 import { buildCensusMetrics as _buildCensusMetrics, fetchCensus, groupCountiesByState, resolveCensusVars } from '../base/adapters/census-acs.js';
 import { buildSchoolMetrics, fetchSchools as _fetchSchools, groupDistrictsByState } from '../base/adapters/ccd-schools.js';
 import { fileURLToPath } from 'node:url';
@@ -1926,4 +1927,119 @@ test('3C QCEW: parses recorded 2026 Q2 Fulton/Hickman totals & private supersect
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('3C LODES: parses recorded KY 2024 main+aux .csv.gz, skips download when saved year is newest, handles 404/January/500/timeout/truncation/missing-col/missing-county/older/extreme', async () => {
+  const { Readable } = await import('node:stream');
+  const zlib = await import('node:zlib');
+  const mainGz = readFileSync(new URL('./fixtures/lodes-ky-main-2024-recorded-excerpt.csv.gz', import.meta.url));
+  const auxGz = readFileSync(new URL('./fixtures/lodes-ky-aux-2024-recorded-excerpt.csv.gz', import.meta.url));
+  const countyTxt = readFileSync(new URL('./fixtures/national-county-2020-recorded-excerpt.txt', import.meta.url), 'utf8');
+  const counties = [
+    { key: 'fulton', name: 'Fulton County', state: 'KY', fips: '21075' },
+    { key: 'hickman', name: 'Hickman County', state: 'KY', fips: '21105' },
+  ];
+
+  // 1. Real recorded KY 2024 main + aux + county names via fetchLodes (January 2027: 2026 & 2025 are 404 -> 2024)
+  const origFetch = globalThis.fetch;
+  let getCount = 0;
+  let headCount = 0;
+  const mockLodesFetch = (availYears = [2024]) => async (url, opts = {}) => {
+    const u = String(url);
+    const method = opts.method || 'GET';
+    if (method === 'HEAD') headCount++;
+    else getCount++;
+    if (u.includes('national_county2020.txt')) return new Response(countyTxt, { status: 200 });
+    const ym = /_JT00_(\d{4})\.csv\.gz$/.exec(u);
+    if (ym && availYears.includes(Number(ym[1]))) {
+      if (method === 'HEAD') return new Response(null, { status: 200 });
+      const buf = u.includes('_main_') ? mainGz : auxGz;
+      return new Response(buf, { status: 200, headers: { 'Content-Length': String(buf.byteLength) } });
+    }
+    return new Response('not found', { status: 404 });
+  };
+
+  let parsed2024;
+  try {
+    globalThis.fetch = mockLodesFetch([2024]);
+    parsed2024 = await fetchLodes(counties, { now: new Date('2027-01-05T12:00:00Z'), retries: 0 });
+    assert.equal(parsed2024['fulton.lodes_jobs_total'].value, 2120);
+    assert.equal(parsed2024['fulton.lodes_jobs_residents'].value, 705);
+    assert.equal(parsed2024['fulton.lodes_jobs_in_commuters'].value, 1415);
+    assert.equal(parsed2024['fulton.lodes_jobs_total'].period, '2024');
+    assert.equal(parsed2024['fulton.lodes_jobs_total'].period_type, 'year');
+    assert.equal(parsed2024['fulton.lodes_jobs_total'].note, 'estimate');
+    assert.equal(parsed2024['fulton.lodes_inflow.1'].home_fips, '47131');
+    assert.equal(parsed2024['fulton.lodes_inflow.1'].home_name, 'Obion County, TN');
+    assert.equal(parsed2024['fulton.lodes_inflow.1'].value, 405);
+    assert.equal(parsed2024['fulton.lodes_inflow.2'].home_fips, '21083');
+    assert.equal(parsed2024['fulton.lodes_inflow.2'].home_name, 'Graves County, KY');
+    assert.equal(parsed2024['fulton.lodes_inflow.2'].value, 202);
+    assert.equal(parsed2024['fulton.lodes_inflow.3'].home_fips, '21105');
+    assert.equal(parsed2024['fulton.lodes_inflow.3'].home_name, 'Hickman County, KY');
+    assert.equal(parsed2024['fulton.lodes_inflow.3'].value, 158);
+    assert.equal(parsed2024['hickman.lodes_jobs_total'].value, 950);
+    assert.equal(parsed2024['hickman.lodes_jobs_residents'].value, 486);
+    assert.equal(parsed2024['hickman.lodes_jobs_in_commuters'].value, 464);
+    assert.deepEqual(sanityCheck(parsed2024, {}, { countyKeys: ['fulton', 'hickman'] }), []);
+
+    // 2. Skip download when saved year (2024) is already newest -> 0 GET requests!
+    getCount = 0;
+    headCount = 0;
+    const skipped = await fetchLodes(counties, { now: new Date('2027-01-05T12:00:00Z'), previous: parsed2024, retries: 0 });
+    assert.equal(getCount, 0, 'Must skip downloading .csv.gz files when saved year is already newest');
+    assert.ok(headCount >= 2, 'Should still probe via HEAD');
+    assert.equal(skipped['fulton.lodes_jobs_total'].value, 2120);
+
+    // 3. New year arriving (2025) triggers download and passes sanityCheck
+    getCount = 0;
+    globalThis.fetch = mockLodesFetch([2025, 2024]);
+    const parsed2025 = await fetchLodes(counties, { now: new Date('2026-12-30T12:00:00Z'), previous: parsed2024, retries: 0 });
+    assert.equal(getCount, 3, 'New year 2025 must download county names + main + aux');
+    assert.equal(parsed2025['fulton.lodes_jobs_total'].period, '2025');
+    assert.deepEqual(sanityCheck(parsed2025, parsed2024, { countyKeys: ['fulton', 'hickman'] }), []);
+
+    // 4. Faults: missing county, 500, timeout, truncated gzip, missing column, empty file
+    globalThis.fetch = mockLodesFetch([2024]);
+    await assert.rejects(
+      () => fetchLodes([{ key: 'missing', name: 'Missing Co', state: 'KY', fips: '21999' }], { now: new Date('2026-12-30T12:00:00Z'), retries: 0 }),
+      /has no workplace jobs/,
+    );
+
+    globalThis.fetch = async () => new Response('err', { status: 500 });
+    await assert.rejects(() => fetchLodes(counties, { now: new Date('2026-12-30T12:00:00Z'), retries: 0 }), /HTTP 500/);
+
+    globalThis.fetch = async (_u, opts) => new Promise((_r, rej) => opts.signal.addEventListener('abort', () => rej(new Error('timeout aborted'))));
+    await assert.rejects(() => fetchLodes(counties, { now: new Date('2026-12-30T12:00:00Z'), headTimeoutMs: 40, retries: 0 }), /timeout|abort/i);
+
+    // Truncated gzip stream
+    const stats = new Map([['21075', { total: 0, residents: 0, byHome: new Map() }]]);
+    await assert.rejects(
+      () => aggregateLodesGzipStream(Readable.from([mainGz.subarray(0, 200)]), new Set(['21075']), stats),
+      /corrupt or truncated gzip/,
+    );
+    // Missing required column
+    const badColGz = zlib.gzipSync(Buffer.from('wrong_col,h_geocode,S000\n210750000000001,210750000000001,5\n'));
+    await assert.rejects(
+      () => aggregateLodesGzipStream(Readable.from([badColGz]), new Set(['21075']), stats),
+      /missing required column/,
+    );
+    // Empty CSV inside gzip
+    const emptyGz = zlib.gzipSync(Buffer.from('w_geocode,h_geocode,S000\n'));
+    await assert.rejects(
+      () => aggregateLodesGzipStream(Readable.from([emptyGz]), new Set(['21075']), stats),
+      /empty CSV/,
+    );
+    assert.throws(() => parseCountyNamesTxt('BAD|HDR\n1|2\n'), /missing required columns/);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  // 5. Older year rollback, inconsistent sum, and extreme swing rejected by sanityCheck
+  const older2023 = Object.fromEntries(Object.entries(parsed2024).map(([k, m]) => [k, { ...m, period: '2023' }]));
+  assert.ok(sanityCheck(older2023, parsed2024, { countyKeys: ['fulton', 'hickman'] }).some((p) => /older than prior period 2024/.test(p)));
+  const badSum = { ...parsed2024, 'fulton.lodes_jobs_residents': { ...parsed2024['fulton.lodes_jobs_residents'], value: 999 } };
+  assert.ok(sanityCheck(badSum, {}, { countyKeys: ['fulton', 'hickman'] }).some((p) => /!= lodes_jobs_total/.test(p)));
+  const extreme = { ...parsed2024, 'fulton.lodes_jobs_total': { ...parsed2024['fulton.lodes_jobs_total'], value: 90000000 } };
+  assert.ok(sanityCheck(extreme, {}, { countyKeys: ['fulton', 'hickman'] }).some((p) => /commuting total jobs/.test(p)));
 });

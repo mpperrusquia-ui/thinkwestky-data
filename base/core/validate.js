@@ -176,6 +176,16 @@ export function sanityCheck(
       && !(m.value >= cfg.qcew_weekly_wage_min && m.value <= cfg.qcew_weekly_wage_max)) {
       problems.push(`${k}: weekly wage ${m.value} outside $${cfg.qcew_weekly_wage_min}–$${cfg.qcew_weekly_wage_max.toLocaleString('en-US')}`);
     }
+    // LODES commuting domain limits
+    if (!isSuppressed && field === 'lodes_jobs_total' && !(m.value > 0 && m.value <= cfg.population_max)) {
+      problems.push(`${k}: commuting total jobs ${m.value} outside 1–${cfg.population_max.toLocaleString('en-US')}`);
+    }
+    if (!isSuppressed && (field === 'lodes_jobs_residents' || field === 'lodes_jobs_in_commuters') && !(m.value >= 0 && m.value <= cfg.population_max)) {
+      problems.push(`${k}: commuting count ${m.value} outside 0–${cfg.population_max.toLocaleString('en-US')}`);
+    }
+    if (!isSuppressed && field === 'lodes_inflow' && !(m.value > 0 && m.value <= cfg.population_max)) {
+      problems.push(`${k}: commuting inflow ${m.value} outside 1–${cfg.population_max.toLocaleString('en-US')}`);
+    }
 
     // Never replace a published figure with an earlier period (compared by period type)
     const prevMetric = previous[k];
@@ -204,6 +214,7 @@ export function sanityCheck(
       else if (field === 'unemployment_rate_annual') checkDriftAbs(k, m, cfg.drift.annual_rate_points, ' points');
       else if (field === 'qcew_jobs' || field === 'qcew_establishments') checkDriftPct(k, m, cfg.drift.qcew_count_pct);
       else if (field === 'qcew_avg_weekly_wage') checkDriftPct(k, m, cfg.drift.qcew_wage_pct);
+      else if (field === 'lodes_jobs_total') checkDriftPct(k, m, cfg.drift.qcew_count_pct);
     }
   }
 
@@ -245,6 +256,33 @@ export function sanityCheck(
   for (const [geo, yr] of Object.entries(nextAnnual)) {
     if (prevAnnual[geo] != null && yr < prevAnnual[geo]) {
       problems.push(`${geo}: newest annual unemployment average ${yr} is older than prior ${prevAnnual[geo]}`);
+    }
+  }
+
+  // LODES commuting consistency: residents + in-commuters === total workplace jobs; inflows <= in-commuters.
+  for (const geo of geos) {
+    const lKeys = ['lodes_jobs_total', 'lodes_jobs_residents', 'lodes_jobs_in_commuters'].map((f) => `${geo}.${f}`);
+    if (!lKeys.some((k) => metrics[k] != null)) continue;
+    const tot = v(`${geo}.lodes_jobs_total`);
+    const res = v(`${geo}.lodes_jobs_residents`);
+    const inc = v(`${geo}.lodes_jobs_in_commuters`);
+    if (!(typeof tot === 'number' && Number.isFinite(tot) && tot > 0
+      && typeof res === 'number' && Number.isFinite(res) && res >= 0
+      && typeof inc === 'number' && Number.isFinite(inc) && inc >= 0)) {
+      problems.push(`${geo}: missing or invalid LODES commuting totals`);
+      continue;
+    }
+    if (res + inc !== tot) {
+      problems.push(`${geo}: lodes_jobs_residents (${res}) + lodes_jobs_in_commuters (${inc}) != lodes_jobs_total (${tot})`);
+    }
+    let inflowSum = 0;
+    for (const [k, m] of Object.entries(metrics)) {
+      if (k.startsWith(`${geo}.lodes_inflow.`) && typeof m?.value === 'number' && Number.isFinite(m.value)) {
+        inflowSum += m.value;
+      }
+    }
+    if (inflowSum > inc) {
+      problems.push(`${geo}: top LODES inflows (${inflowSum}) exceed lodes_jobs_in_commuters (${inc})`);
     }
   }
 

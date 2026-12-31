@@ -4,7 +4,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
-export const VALID_SECTIONS = ['workforce', 'history', 'region', 'jobs', 'demographics', 'schools', 'contact'];
+export const VALID_SECTIONS = ['workforce', 'history', 'region', 'jobs', 'commuting', 'demographics', 'schools', 'contact'];
 export const DEFAULT_CHART_COLORS = ['#2f5fb3', '#e0303c', '#16998a', '#c27c0e', '#7b4fa2', '#2e7d32'];
 
 export const DEFAULT_THEME = {
@@ -66,6 +66,7 @@ const SECTION_REQUIRED_SOURCE = {
   history: 'bls_laus',
   region: 'bls_laus',
   jobs: 'bls_qcew',
+  commuting: 'census_lodes',
   demographics: 'census_acs',
   schools: 'ccd_schools',
 };
@@ -261,9 +262,9 @@ export function validateConfig(cfg, { buildDir = null } = {}) {
 
   // Sources
   if (!isPlainObject(cfg.sources)) {
-    errors.push('sources: must be an object with boolean flags (bls_laus, census_acs, ccd_schools, bls_qcew)');
+    errors.push('sources: must be an object with boolean flags (bls_laus, census_acs, ccd_schools, bls_qcew, census_lodes)');
   } else {
-    const knownSources = ['bls_laus', 'census_acs', 'ccd_schools', 'bls_qcew'];
+    const knownSources = ['bls_laus', 'census_acs', 'ccd_schools', 'bls_qcew', 'census_lodes'];
     for (const k of Object.keys(cfg.sources)) {
       if (!knownSources.includes(k)) {
         errors.push(`sources.${k}: unknown data source`);

@@ -348,6 +348,60 @@
       ${asOf([...totals.metrics, ...indMetrics], 'Totals cover all private and government employers subject to unemployment insurance. The industry table covers private-sector employers only (BLS ownership code 5). Figures marked Not disclosed are suppressed by BLS for confidentiality and are not summed.')}`;
   }
 
+  function renderCommuting() {
+    const counties = cfg.counties || [];
+    const hasAny = counties.some((c) => M(`${c.key}.lodes_jobs_total`));
+    if (!hasAny) return null;
+
+    const firstTot = counties.map((c) => M(`${c.key}.lodes_jobs_total`)).find(Boolean);
+    const yrLabel = firstTot?.period ? fmtPeriod(firstTot.period, 'year') : '';
+
+    const summary = countyTable(
+      't-commuting',
+      `Where workers who hold jobs in the county live (estimates${yrLabel ? `, ${yrLabel}` : ''})`,
+      [
+        ['lodes_jobs_total', 'Total jobs located in county'],
+        ['lodes_jobs_residents', 'Held by county residents'],
+        ['lodes_jobs_in_commuters', 'Held by workers living outside the county'],
+      ],
+      `${cfg.csv_prefix || 'county'}-commuting`,
+    );
+
+    const inflowBlocks = [];
+    const inflowMetrics = [];
+    for (const c of counties) {
+      const inflows = [];
+      for (let rank = 1; rank <= 5; rank++) {
+        const m = M(`${c.key}.lodes_inflow.${rank}`);
+        if (m) inflows.push(m);
+      }
+      if (!inflows.length) continue;
+      inflowMetrics.push(...inflows);
+      const rows = inflows.map((m) => ({
+        label: m.home_name || m.home_fips || 'Other county',
+        cells: [m],
+      }));
+      const csv = inflows.map((m) => ({
+        geo: `${c.name}, ${c.state}`,
+        measure: `In-commuting workers from ${m.home_name || m.home_fips}`,
+        m,
+      }));
+      inflowBlocks.push(table({
+        id: `t-commuting-${c.key}`,
+        caption: `Top home counties of outside workers employed in ${c.name} (estimates${yrLabel ? `, ${yrLabel}` : ''})`,
+        head: ['Worker home county', 'Jobs (est.)'],
+        rows,
+        csv,
+        csvName: `${cfg.csv_prefix || 'county'}-commuting-${c.key}`,
+      }));
+    }
+
+    return `<p class="section-note">Estimates of where people who hold jobs located inside the county live (all jobs, LODES 8). This measures jobs located in the county, not residents who work elsewhere.</p>
+      ${summary.html}
+      ${inflowBlocks.join('\n')}
+      ${asOf([...summary.metrics, ...inflowMetrics], 'Figures are Census LEHD estimates for jobs located in the county (in-state and out-of-state worker homes combined). Out-commuting of residents to other counties is not shown.')}`;
+  }
+
   function renderDemographics() {
     const t = countyTable('t-demographics', 'Population, income, housing, and education', [
       ['population', 'Population'],
@@ -535,10 +589,11 @@
       history: renderHistory,
       region: renderRegion,
       jobs: renderJobs,
+      commuting: renderCommuting,
       demographics: renderDemographics,
       schools: renderSchools,
     };
-    const optionalSections = new Set(['region', 'jobs']);
+    const optionalSections = new Set(['region', 'jobs', 'commuting']);
     for (const [name, fn] of Object.entries(sections)) {
       const el = document.querySelector(`[data-render="${name}"]`);
       if (!el) continue;
@@ -600,7 +655,7 @@
     const hasRegion = Boolean(M('lma.labor_force'));
     const optionalHidden = (s) => {
       if (s.id === 'region') return !hasRegion;
-      if (s.id === 'jobs') return !s.querySelector('[data-render="jobs"]')?.innerHTML;
+      if (s.id === 'jobs' || s.id === 'commuting') return !s.querySelector(`[data-render="${s.id}"]`)?.innerHTML;
       return false;
     };
     const availableSections = allSections.filter((s) => !optionalHidden(s));

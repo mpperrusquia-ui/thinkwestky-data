@@ -15,6 +15,7 @@
     history: 'Unemployment history',
     region: 'Labor market area',
     jobs: 'Jobs and wages',
+    commuting: 'Commuting',
     demographics: 'Demographics',
     schools: 'Schools',
     contact: 'Contact',

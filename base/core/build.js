@@ -221,6 +221,9 @@ function renderSourcesItems(config, { externalBlank = false } = {}) {
   if (config.sources.bls_qcew) {
     sourceItems.push(`        <li><a href="https://www.bls.gov/cew/"${blankAttrs}>U.S. Bureau of Labor Statistics, Quarterly Census of Employment and Wages</a>. Covers jobs located at workplaces in the county.</li>`);
   }
+  if (config.sources.census_lodes) {
+    sourceItems.push(`        <li><a href="https://lehd.ces.census.gov/data/"${blankAttrs}>U.S. Census Bureau, LEHD Origin-Destination Employment Statistics (LODES 8)</a>. Workplace commuting estimates for jobs located in the county.</li>`);
+  }
   if (config.sources.census_acs) {
     sourceItems.push(`        <li><a href="https://www.census.gov/programs-surveys/acs"${blankAttrs}>U.S. Census Bureau, American Community Survey 5-Year Estimates</a><span id="acs-vintage"></span>.</li>`);
   }
@@ -239,6 +242,7 @@ function renderSectionsAndToc(config, { includeContact = true, includeCta = true
     history: '        <a href="#history">Unemployment history</a>',
     region: '        <a href="#region" id="toc-region" hidden>Labor market area</a>',
     jobs: '        <a href="#jobs" id="toc-jobs" hidden>Jobs and wages</a>',
+    commuting: '        <a href="#commuting" id="toc-commuting" hidden>Commuting</a>',
     demographics: '        <a href="#demographics">Demographics</a>',
     schools: '        <a href="#schools">Schools</a>',
     contact: (includeContact && config.contact) ? '        <a href="#contact">Contact</a>' : null,
@@ -270,6 +274,11 @@ function renderSectionsAndToc(config, { includeContact = true, includeCta = true
       sectionBlocks.push(`      <section id="jobs" aria-labelledby="jobs-h" hidden>
         <h2 id="jobs-h">Jobs and wages</h2>
         <div data-render="jobs"></div>
+      </section>`);
+    } else if (s === 'commuting') {
+      sectionBlocks.push(`      <section id="commuting" aria-labelledby="commuting-h" hidden>
+        <h2 id="commuting-h">Commuting</h2>
+        <div data-render="commuting"></div>
       </section>`);
     } else if (s === 'demographics') {
       sectionBlocks.push(`      <section id="demographics" aria-labelledby="demographics-h">
