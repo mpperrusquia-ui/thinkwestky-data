@@ -152,6 +152,14 @@ th:first-child, td:first-child { padding-left: 0; }
 .num { text-align: right; white-space: nowrap; }
 thead th.num { white-space: normal; }
 #t-history.cols-4 .num { width: 20%; }
+.table-industry caption { overflow-wrap: anywhere; }
+@media (max-width: 479px) {
+  .table-industry { font-size: .82rem; }
+  .table-industry th, .table-industry td { padding: 8px 4px; }
+  .table-industry th:first-child, .table-industry td:first-child { padding-left: 0; }
+  .table-industry tbody th { overflow-wrap: break-word; }
+  .table-industry td.num { white-space: normal; }
+}
 .num .stale-tag { display: block; width: max-content; margin: 3px 0 0 auto; }
 tbody tr:last-child th, tbody tr:last-child td { border-bottom: 0; }
 

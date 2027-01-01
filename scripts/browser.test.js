@@ -2151,7 +2151,8 @@ test('3C page & embed: all 3 new sources on, each alone, all off, CSV, print, st
         let blob;
         const orig = URL.createObjectURL;
         URL.createObjectURL = (b) => { blob = b; return 'blob:3c'; };
-        document.querySelector('[data-csv="t-jobs-industry"]').click();
+        document.querySelector('[data-csv="t-jobs-industry-fulton"]').click();
+        document.querySelector('[data-csv="t-jobs-industry-hickman"]').click();
         URL.createObjectURL = orig;
         return blob.text();
       })()`);
@@ -2382,4 +2383,99 @@ test('3C one-county build with long names, sample build with all 6 sources, and 
     assert.deepEqual(exceptions, []);
     assert.deepEqual(consoleErrors, []);
   });
+});
+
+test('G3: industry figures are readable at 320px without sideways scrolling and with whole caption visible for 1, 2, and 3 counties on page and in embed', async () => {
+  const { qcew } = await buildRecorded3cMetrics();
+  const baseCfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'builds/sample/config.json'), 'utf8'));
+  const fultonCounty = { key: 'fulton', name: 'Fulton County', short_name: 'Fulton Co.', state: 'KY', fips: '21075' };
+  const hickmanCounty = { key: 'hickman', name: 'Hickman County', short_name: 'Hickman Co.', state: 'KY', fips: '21105' };
+  const gravesCounty = { key: 'graves', name: 'Graves County', short_name: 'Graves Co.', state: 'KY', fips: '21083' };
+  const gravesQcew = {};
+  for (const [k, m] of Object.entries(qcew)) {
+    if (k.startsWith('hickman.')) gravesQcew[k.replace(/^hickman\./, 'graves.')] = structuredClone(m);
+  }
+
+  const cases = [
+    { label: '1-county', counties: [fultonCounty], metrics: Object.fromEntries(Object.entries(qcew).filter(([k]) => k.startsWith('fulton.'))) },
+    { label: '2-county', counties: [fultonCounty, hickmanCounty], metrics: qcew },
+    { label: '3-county', counties: [fultonCounty, hickmanCounty, gravesCounty], metrics: { ...qcew, ...gravesQcew } },
+  ];
+
+  for (const tc of cases) {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `twky-g3-${tc.label}-`));
+    try {
+      const bDir = path.join(tmp, 'build');
+      fs.mkdirSync(path.join(bDir, 'data'), { recursive: true });
+      const cfg = {
+        ...baseCfg,
+        id: `g3-${tc.label}`,
+        counties: tc.counties,
+        sources: { bls_laus: false, bls_qcew: true, census_lodes: false, census_popest: false, census_acs: false, ccd_schools: false },
+        sections: ['jobs'],
+        school_districts: [],
+        comparisons: [],
+      };
+      fs.writeFileSync(path.join(bDir, 'config.json'), JSON.stringify(cfg, null, 2));
+      const dataDoc = {
+        generated: '2026-12-30T14:00:00Z',
+        last_checked: '2026-12-30T14:00:00Z',
+        metrics: tc.metrics,
+      };
+      fs.writeFileSync(path.join(bDir, 'data/data.json'), JSON.stringify(dataDoc, null, 2));
+      const outDir = path.join(tmp, '_site');
+      buildSite({ buildDir: bDir, outDir });
+
+      await withTestBrowser(makeStaticHandler({ siteDir: outDir, getData: () => ({ body: JSON.stringify(dataDoc) }) }), async ({ baseUrl, evalPage, navigate, setViewport, exceptions, consoleErrors }) => {
+        for (const [mode, urlPath] of [['page', '/'], ['embed', '/embed/v1/?section=jobs']]) {
+          await setViewport(320, 812, true);
+          await navigate(`${baseUrl}${urlPath}`, 800);
+          const check = await evalPage(`(() => {
+            const indTables = [...document.querySelectorAll('#jobs table[id^="t-jobs-industry"]')];
+            const indScrolls = indTables.map((t) => t.closest('.table-scroll')).filter(Boolean);
+            return {
+              pageScrollW: document.documentElement.scrollWidth,
+              innerW: window.innerWidth,
+              indTableCount: indTables.length,
+              scrollIssues: indScrolls.map((s) => ({
+                id: s.querySelector('table')?.id,
+                scrollW: Math.ceil(s.scrollWidth),
+                clientW: Math.ceil(s.clientWidth),
+              })).filter((x) => x.scrollW > x.clientW + 1),
+              tables: indTables.map((t) => {
+                const cap = t.querySelector('caption');
+                const capR = cap ? cap.getBoundingClientRect() : null;
+                const sc = t.closest('.table-scroll');
+                const scR = sc ? sc.getBoundingClientRect() : null;
+                const cells = [...t.querySelectorAll('tbody td')];
+                const clippedCells = cells.filter((td) => td.getBoundingClientRect().right > window.innerWidth + 1).length;
+                return {
+                  id: t.id,
+                  caption: cap ? cap.textContent.trim() : '',
+                  capRight: capR ? Math.ceil(capR.right) : 0,
+                  scRight: scR ? Math.ceil(scR.right) : 0,
+                  clippedCells,
+                  rowCount: t.querySelectorAll('tbody tr').length,
+                };
+              }),
+            };
+          })()`);
+
+          assert.ok(check.pageScrollW <= check.innerW + 1, `${tc.label} ${mode}: page overflow ${check.pageScrollW} > ${check.innerW}`);
+          assert.deepEqual(check.scrollIssues, [], `${tc.label} ${mode}: industry table scrolled sideways: ${JSON.stringify(check.scrollIssues)}`);
+          assert.ok(check.indTableCount >= tc.counties.length, `${tc.label} ${mode}: expected >= ${tc.counties.length} industry table(s), got ${check.indTableCount}`);
+          for (const t of check.tables) {
+            assert.match(t.caption, /excludes government/i, `${tc.label} ${mode} (${t.id}): caption missing excludes government`);
+            assert.ok(t.capRight <= t.scRight + 1 && t.capRight <= check.innerW + 1, `${tc.label} ${mode} (${t.id}): caption clipped (${t.capRight} > ${t.scRight}/${check.innerW})`);
+            assert.equal(t.clippedCells, 0, `${tc.label} ${mode} (${t.id}): ${t.clippedCells} cells off-screen at 320px`);
+            assert.ok(t.rowCount > 0, `${tc.label} ${mode} (${t.id}): empty rows`);
+          }
+          assert.deepEqual(exceptions, []);
+          assert.deepEqual(consoleErrors, []);
+        }
+      });
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }
 });

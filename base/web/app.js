@@ -316,31 +316,38 @@
       }
     }
     const indEntries = [...indMap.entries()].sort(([a], [b]) => a.localeCompare(b));
-    let indHtml = '';
+    const indBlocks = [];
     const indMetrics = [];
     if (indEntries.length) {
       const single = counties.length === 1;
-      const head = single
-        ? ['Private-sector industry', `Jobs${monthNote}`, 'Avg. weekly pay']
-        : ['Private-sector industry', ...counties.flatMap((c) => [`${c.short_name || c.name} jobs`, `${c.short_name || c.name} pay/wk`])];
-      const rows = indEntries.map(([code, title]) => ({
-        label: title,
-        cells: counties.flatMap((c) => [M(`${c.key}.qcew_ind.${code}.jobs`), M(`${c.key}.qcew_ind.${code}.avg_weekly_wage`)]),
-      }));
-      const csv = indEntries.flatMap(([code, title]) => counties.flatMap((c) => [
-        { geo: `${c.name}, ${c.state}`, measure: `Private ${title} — Jobs`, m: M(`${c.key}.qcew_ind.${code}.jobs`) },
-        { geo: `${c.name}, ${c.state}`, measure: `Private ${title} — Average weekly pay`, m: M(`${c.key}.qcew_ind.${code}.avg_weekly_wage`) },
-      ]));
-      indMetrics.push(...csv.map((r) => r.m));
-      indHtml = table({
-        id: 't-jobs-industry',
-        caption: `Private-sector jobs and pay by industry (excludes government)${quarterLabel ? `, ${quarterLabel}` : ''}`,
-        head,
-        rows,
-        csv,
-        csvName: `${cfg.csv_prefix || 'county'}-jobs-by-industry`,
-      });
+      for (const c of counties) {
+        const countyEntries = indEntries.filter(([code]) => M(`${c.key}.qcew_ind.${code}.jobs`) || M(`${c.key}.qcew_ind.${code}.avg_weekly_wage`));
+        if (!countyEntries.length) continue;
+        const rows = countyEntries.map(([code, title]) => ({
+          label: title,
+          cells: [M(`${c.key}.qcew_ind.${code}.jobs`), M(`${c.key}.qcew_ind.${code}.avg_weekly_wage`)],
+        }));
+        const csv = countyEntries.flatMap(([code, title]) => [
+          { geo: `${c.name}, ${c.state}`, measure: `Private ${title} — Jobs`, m: M(`${c.key}.qcew_ind.${code}.jobs`) },
+          { geo: `${c.name}, ${c.state}`, measure: `Private ${title} — Average weekly pay`, m: M(`${c.key}.qcew_ind.${code}.avg_weekly_wage`) },
+        ]);
+        indMetrics.push(...csv.map((r) => r.m));
+        indBlocks.push(table({
+          id: single ? 't-jobs-industry' : `t-jobs-industry-${c.key}`,
+          caption: single
+            ? `Private-sector jobs and pay by industry (excludes government)${quarterLabel ? `, ${quarterLabel}` : ''}`
+            : `Private-sector jobs and pay by industry — ${c.name} (excludes government)${quarterLabel ? `, ${quarterLabel}` : ''}`,
+          head: ['Private-sector industry', `Jobs${monthNote}`, 'Avg. weekly pay'],
+          rows,
+          csv,
+          csvName: single
+            ? `${cfg.csv_prefix || 'county'}-jobs-by-industry`
+            : `${cfg.csv_prefix || 'county'}-jobs-by-industry-${c.key}`,
+          tableClass: 'table-industry',
+        }));
+      }
     }
+    const indHtml = indBlocks.join('\n');
 
     return `<p class="section-note">Jobs located at workplaces inside the county. This differs from the resident labor force in Workforce above because workers may commute across county lines or hold more than one job.</p>
       ${totals.html}
