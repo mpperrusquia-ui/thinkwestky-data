@@ -2314,3 +2314,46 @@ test('G2: rejects industry sum > total, industry job >6x & >100 drift, industry 
   highRealBirths['fulton.popest_births'].value = 500; // 8.04% <= 10%
   assert.deepEqual(sanityCheck(highRealBirths, {}, { countyKeys: ['fulton', 'hickman'] }), []);
 });
+
+test('G4: accepts disclosed industry with 0 jobs and $0 pay, rejects $0 pay when jobs > 0 or on county total', () => {
+  const counties = [
+    { key: 'fulton', name: 'Fulton County', state: 'KY', fips: '21075' },
+  ];
+  const fultonCsv = readFileSync(new URL('./fixtures/qcew-21075-2026q2-recorded.csv', import.meta.url), 'utf8');
+  // Replace a suppressed private row (1022) with a disclosed row having 0 jobs and $0 average weekly pay.
+  const zeroRowCsv = fultonCsv.replace(
+    /^"21075","5","1022","73",.*$/m,
+    '"21075","5","1022","73","0","2026","2","",0,0,0,0,0,0,0,0,"",0,0,0,0,0,0,0,0,"",0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0',
+  );
+  const parsed = parseQcewCsv(zeroRowCsv, counties[0], 2026, 2);
+  assert.equal(parsed['fulton.qcew_ind.1022.jobs'].value, 0);
+  assert.equal(parsed['fulton.qcew_ind.1022.avg_weekly_wage'].value, 0);
+  assert.notEqual(parsed['fulton.qcew_ind.1022.jobs'].disclosed, false);
+
+  // Disclosed 0 jobs + $0 pay must PASS validation and not block QCEW.
+  assert.deepEqual(sanityCheck(parsed, {}, { countyKeys: ['fulton'] }), []);
+
+  // $0 pay when jobs > 0 MUST still be rejected.
+  const badZeroPay = structuredClone(parsed);
+  badZeroPay['fulton.qcew_ind.1022.jobs'].value = 12;
+  assert.ok(
+    sanityCheck(badZeroPay, {}, { countyKeys: ['fulton'] }).some((p) => /weekly wage 0 outside/.test(p)),
+    'Expected $0 pay with 12 jobs to fail',
+  );
+
+  // $50 pay when jobs == 0 MUST still be rejected.
+  const badLowPay = structuredClone(parsed);
+  badLowPay['fulton.qcew_ind.1022.avg_weekly_wage'].value = 50;
+  assert.ok(
+    sanityCheck(badLowPay, {}, { countyKeys: ['fulton'] }).some((p) => /weekly wage 50 outside/.test(p)),
+    'Expected $50 pay with 0 jobs to fail',
+  );
+
+  // County total $0 weekly pay MUST still be rejected.
+  const badCountyPay = structuredClone(parsed);
+  badCountyPay['fulton.qcew_avg_weekly_wage'].value = 0;
+  assert.ok(
+    sanityCheck(badCountyPay, {}, { countyKeys: ['fulton'] }).some((p) => /fulton\.qcew_avg_weekly_wage: weekly wage 0 outside/.test(p)),
+    'Expected county total $0 pay to fail',
+  );
+});

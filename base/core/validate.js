@@ -172,9 +172,16 @@ export function sanityCheck(
     if (!isSuppressed && (field === 'qcew_jobs' || (field === 'qcew_ind' && subField === 'jobs')) && !(m.value >= 0 && m.value <= cfg.population_max)) {
       problems.push(`${k}: jobs ${m.value} outside 0–${cfg.population_max.toLocaleString('en-US')}`);
     }
-    if (!isSuppressed && (field === 'qcew_avg_weekly_wage' || (field === 'qcew_ind' && subField === 'avg_weekly_wage'))
-      && !(m.value >= cfg.qcew_weekly_wage_min && m.value <= cfg.qcew_weekly_wage_max)) {
-      problems.push(`${k}: weekly wage ${m.value} outside $${cfg.qcew_weekly_wage_min}–$${cfg.qcew_weekly_wage_max.toLocaleString('en-US')}`);
+    if (!isSuppressed && (field === 'qcew_avg_weekly_wage' || (field === 'qcew_ind' && subField === 'avg_weekly_wage'))) {
+      const siblingJobs = field === 'qcew_ind' ? metrics[`${parts[0]}.qcew_ind.${parts[2]}.jobs`] : null;
+      const isZeroJobIndustry = field === 'qcew_ind'
+        && m.value === 0
+        && siblingJobs
+        && siblingJobs.disclosed !== false
+        && siblingJobs.value === 0;
+      if (!isZeroJobIndustry && !(m.value >= cfg.qcew_weekly_wage_min && m.value <= cfg.qcew_weekly_wage_max)) {
+        problems.push(`${k}: weekly wage ${m.value} outside $${cfg.qcew_weekly_wage_min}–$${cfg.qcew_weekly_wage_max.toLocaleString('en-US')}`);
+      }
     }
     // LODES commuting domain limits
     if (!isSuppressed && field === 'lodes_jobs_total' && !(m.value > 0 && m.value <= cfg.population_max)) {
