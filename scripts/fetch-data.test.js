@@ -2222,3 +2222,95 @@ test('G1: validateLiveData accepts all 3 new sources with undisclosed null rows 
   suppressedMissingSource.metrics['fulton.qcew_ind.1022.jobs'] = { ...suppressedMissingSource.metrics['fulton.qcew_ind.1022.jobs'], source: '' };
   assert.throws(() => validateLiveData(suppressedMissingSource), /missing source/);
 });
+
+test('G2: rejects industry sum > total, industry job >6x & >100 drift, industry wage >5x drift, all industries disappearing, and births/deaths >10% of pop, while passing real data and overrides', () => {
+  const counties = [
+    { key: 'fulton', name: 'Fulton County', state: 'KY', fips: '21075' },
+    { key: 'hickman', name: 'Hickman County', state: 'KY', fips: '21105' },
+  ];
+  const qcew = {
+    ...parseQcewCsv(readFileSync(new URL('./fixtures/qcew-21075-2026q2-recorded.csv', import.meta.url), 'utf8'), counties[0], 2026, 2),
+    ...parseQcewCsv(readFileSync(new URL('./fixtures/qcew-21105-2026q2-recorded.csv', import.meta.url), 'utf8'), counties[1], 2026, 2),
+  };
+  const popest = parsePopestCsv(
+    decodePopestBuffer(readFileSync(new URL('./fixtures/popest-2025-recorded-excerpt.csv', import.meta.url))),
+    counties,
+    2025,
+  );
+
+  // Real recorded QCEW and PopEst data must pass cleanly.
+  assert.deepEqual(sanityCheck(qcew, qcew, { countyKeys: ['fulton', 'hickman'] }), []);
+  assert.deepEqual(sanityCheck(popest, popest, { countyKeys: ['fulton', 'hickman'] }), []);
+
+  // 1. Disclosed industry jobs exceeding county total (583 -> 34,980 in 2,284-job county) must fail even without prior.
+  const hugeInd = structuredClone(qcew);
+  hugeInd['fulton.qcew_ind.1013.jobs'].value = 34980;
+  assert.ok(
+    sanityCheck(hugeInd, {}, { countyKeys: ['fulton', 'hickman'] }).some((p) => /exceeds county total jobs/.test(p)),
+    'Expected disclosed industry sum > county total to fail',
+  );
+
+  // 2. Industry jobs drop >6x and >100 jobs (583 -> 5) must fail; real-scale 5.47x drop (164 -> 30) and dated override must pass.
+  const dropJobs = structuredClone(qcew);
+  dropJobs['fulton.qcew_ind.1013.jobs'].value = 5;
+  assert.ok(
+    sanityCheck(dropJobs, qcew, { countyKeys: ['fulton', 'hickman'] }).some((p) => /changed more than 6x/.test(p)),
+    'Expected 583 -> 5 industry jobs drop to fail',
+  );
+  const okDrop = structuredClone(qcew);
+  okDrop['hickman.qcew_ind.1021.jobs'].value = 30; // 164 -> 30 = 5.47x (<= 6x)
+  assert.deepEqual(sanityCheck(okDrop, qcew, { countyKeys: ['fulton', 'hickman'] }), []);
+  assert.deepEqual(
+    sanityCheck(dropJobs, qcew, {
+      countyKeys: ['fulton', 'hickman'],
+      now: new Date('2026-12-30T00:00:00Z'),
+      overrides: [{ metric: 'fulton.qcew_ind.1013.jobs', period: '2026-Q2', value: 5, reason: 'Confirmed plant closure', expires: '2027-06-01' }],
+    }),
+    [],
+  );
+
+  // 3. Industry pay jump >5x ($1,247 -> $9,900) must fail; 3.6x ($200 -> $720) and dated override must pass.
+  const hugePay = structuredClone(qcew);
+  hugePay['fulton.qcew_ind.1013.avg_weekly_wage'].value = 9900;
+  assert.ok(
+    sanityCheck(hugePay, qcew, { countyKeys: ['fulton', 'hickman'] }).some((p) => /changed more than 5x/.test(p)),
+    'Expected $1,247 -> $9,900 industry wage jump to fail',
+  );
+  const okPay = structuredClone(qcew);
+  okPay['hickman.qcew_ind.1026.avg_weekly_wage'].value = 720; // $200 -> $720 = 3.6x (<= 5x)
+  assert.deepEqual(sanityCheck(okPay, qcew, { countyKeys: ['fulton', 'hickman'] }), []);
+  assert.deepEqual(
+    sanityCheck(hugePay, qcew, {
+      countyKeys: ['fulton', 'hickman'],
+      now: new Date('2026-12-30T00:00:00Z'),
+      overrides: [{ metric: 'fulton.qcew_ind.1013.avg_weekly_wage', period: '2026-Q2', value: 9900, reason: 'Confirmed bonus spike', expires: '2027-06-01' }],
+    }),
+    [],
+  );
+
+  // 4. Every industry row disappearing fails; one missing industry still passes.
+  const noInd = Object.fromEntries(Object.entries(qcew).filter(([k]) => !k.startsWith('fulton.qcew_ind.')));
+  assert.ok(
+    sanityCheck(noInd, qcew, { countyKeys: ['fulton', 'hickman'] }).some((p) => /all QCEW industry rows missing/.test(p)),
+    'Expected all Fulton industry rows disappearing to fail',
+  );
+  const oneMissingInd = Object.fromEntries(Object.entries(qcew).filter(([k]) => !k.startsWith('fulton.qcew_ind.1027.')));
+  assert.deepEqual(sanityCheck(oneMissingInd, qcew, { countyKeys: ['fulton', 'hickman'] }), []);
+
+  // 5. Births/deaths >10% of population fail (e.g. 1,500 births in 6,218 county); <=10% (e.g. 500 = 8.04%) passes.
+  const badBirths = structuredClone(popest);
+  badBirths['fulton.popest_births'].value = 1500;
+  assert.ok(
+    sanityCheck(badBirths, {}, { countyKeys: ['fulton', 'hickman'] }).some((p) => /popest_births.*>10%/.test(p)),
+    'Expected 1,500 births in 6,218 county to fail 10% check',
+  );
+  const badDeaths = structuredClone(popest);
+  badDeaths['fulton.popest_deaths'].value = 700;
+  assert.ok(
+    sanityCheck(badDeaths, {}, { countyKeys: ['fulton', 'hickman'] }).some((p) => /popest_deaths.*>10%/.test(p)),
+    'Expected 700 deaths in 6,218 county to fail 10% check',
+  );
+  const highRealBirths = structuredClone(popest);
+  highRealBirths['fulton.popest_births'].value = 500; // 8.04% <= 10%
+  assert.deepEqual(sanityCheck(highRealBirths, {}, { countyKeys: ['fulton', 'hickman'] }), []);
+});

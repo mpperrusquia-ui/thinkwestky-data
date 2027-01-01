@@ -224,7 +224,25 @@ export function sanityCheck(
       else if (field === 'unemployment_rate_annual') checkDriftAbs(k, m, cfg.drift.annual_rate_points, ' points');
       else if (field === 'qcew_jobs' || field === 'qcew_establishments') checkDriftPct(k, m, cfg.drift.qcew_count_pct);
       else if (field === 'qcew_avg_weekly_wage') checkDriftPct(k, m, cfg.drift.qcew_wage_pct);
-      else if (field === 'lodes_jobs_total') checkDriftPct(k, m, cfg.drift.qcew_count_pct);
+      else if (field === 'qcew_ind' && subField === 'jobs') {
+        const prior = previous[k]?.value;
+        if (typeof prior === 'number' && Number.isFinite(prior) && previous[k]?.disclosed !== false) {
+          const hi = Math.max(m.value, prior);
+          const lo = Math.min(m.value, prior);
+          if (hi - lo > 100 && hi > lo * 6 && !matchesOverride(overrides, k, m, todayUtc)) {
+            problems.push(`${k}: industry jobs ${m.value} changed more than 6x and >100 jobs from prior ${prior}`);
+          }
+        }
+      } else if (field === 'qcew_ind' && subField === 'avg_weekly_wage') {
+        const prior = previous[k]?.value;
+        if (typeof prior === 'number' && prior > 0 && m.value > 0 && previous[k]?.disclosed !== false) {
+          const hi = Math.max(m.value, prior);
+          const lo = Math.min(m.value, prior);
+          if (hi > lo * 5 && !matchesOverride(overrides, k, m, todayUtc)) {
+            problems.push(`${k}: industry weekly wage ${m.value} changed more than 5x from prior ${prior}`);
+          }
+        }
+      } else if (field === 'lodes_jobs_total') checkDriftPct(k, m, cfg.drift.qcew_count_pct);
       else if (field === 'popest') checkDriftPct(k, m, cfg.drift.population_pct);
     }
   }
@@ -267,6 +285,37 @@ export function sanityCheck(
   for (const [geo, yr] of Object.entries(nextAnnual)) {
     if (prevAnnual[geo] != null && yr < prevAnnual[geo]) {
       problems.push(`${geo}: newest annual unemployment average ${yr} is older than prior ${prevAnnual[geo]}`);
+    }
+  }
+
+  // QCEW private industry consistency & completeness checks
+  for (const geo of geos) {
+    const hasQcew = metrics[`${geo}.qcew_jobs`] != null
+      || metrics[`${geo}.qcew_establishments`] != null
+      || Object.keys(metrics).some((k) => k.startsWith(`${geo}.qcew_ind.`));
+    if (!hasQcew) continue;
+
+    const totMetric = metrics[`${geo}.qcew_jobs`];
+    const tot = totMetric && totMetric.disclosed !== false ? totMetric.value : null;
+    let disclosedIndSum = 0;
+    let nextIndCount = 0;
+    for (const [k, m] of Object.entries(metrics)) {
+      if (!k.startsWith(`${geo}.qcew_ind.`) || !k.endsWith('.jobs')) continue;
+      nextIndCount++;
+      if (m && m.disclosed !== false && typeof m.value === 'number' && Number.isFinite(m.value)) {
+        disclosedIndSum += m.value;
+      }
+    }
+    if (typeof tot === 'number' && Number.isFinite(tot) && disclosedIndSum > tot) {
+      problems.push(`${geo}: disclosed industry jobs sum (${disclosedIndSum}) exceeds county total jobs (${tot})`);
+    }
+
+    let prevIndCount = 0;
+    for (const k of Object.keys(previous)) {
+      if (k.startsWith(`${geo}.qcew_ind.`) && k.endsWith('.jobs')) prevIndCount++;
+    }
+    if (prevIndCount > 0 && nextIndCount === 0) {
+      problems.push(`${geo}: all QCEW industry rows missing (had ${prevIndCount}, now 0)`);
     }
   }
 
@@ -322,11 +371,11 @@ export function sanityCheck(
       const births = v(`${geo}.popest_births`);
       const deaths = v(`${geo}.popest_deaths`);
       const netmig = v(`${geo}.popest_net_migration`);
-      if (typeof births === 'number' && births > latestPop * 0.25) {
-        problems.push(`${geo}: popest_births (${births}) implausibly high for population ${latestPop}`);
+      if (typeof births === 'number' && births > latestPop * 0.10) {
+        problems.push(`${geo}: popest_births (${births}) implausibly high (>10% of population ${latestPop})`);
       }
-      if (typeof deaths === 'number' && deaths > latestPop * 0.25) {
-        problems.push(`${geo}: popest_deaths (${deaths}) implausibly high for population ${latestPop}`);
+      if (typeof deaths === 'number' && deaths > latestPop * 0.10) {
+        problems.push(`${geo}: popest_deaths (${deaths}) implausibly high (>10% of population ${latestPop})`);
       }
       if (typeof netmig === 'number' && Math.abs(netmig) > latestPop * 0.5) {
         problems.push(`${geo}: popest_net_migration (${netmig}) implausibly large for population ${latestPop}`);
