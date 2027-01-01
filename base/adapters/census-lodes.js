@@ -139,13 +139,13 @@ export function buildLodesMetrics(year, counties, statsByFips, countyNames) {
     }
     const inCommuters = st.total - st.residents;
     out[`${c.key}.lodes_jobs_total`] = metric(
-      st.total, 'jobs', period, 'year', LODES_SOURCE, LODES_URL, 'lodes', { note: 'estimate' },
+      st.total, 'jobs', period, 'year', LODES_SOURCE, LODES_URL, 'lodes', { note: 'estimate', county_fips: c.fips },
     );
     out[`${c.key}.lodes_jobs_residents`] = metric(
-      st.residents, 'jobs', period, 'year', LODES_SOURCE, LODES_URL, 'lodes', { note: 'estimate' },
+      st.residents, 'jobs', period, 'year', LODES_SOURCE, LODES_URL, 'lodes', { note: 'estimate', county_fips: c.fips },
     );
     out[`${c.key}.lodes_jobs_in_commuters`] = metric(
-      inCommuters, 'jobs', period, 'year', LODES_SOURCE, LODES_URL, 'lodes', { note: 'estimate' },
+      inCommuters, 'jobs', period, 'year', LODES_SOURCE, LODES_URL, 'lodes', { note: 'estimate', county_fips: c.fips },
     );
     const topHomes = [...st.byHome.entries()]
       .filter(([, n]) => n > 0)
@@ -155,7 +155,7 @@ export function buildLodesMetrics(year, counties, statsByFips, countyNames) {
       const homeName = countyNames.get(homeFips) || `County ${homeFips}`;
       out[`${c.key}.lodes_inflow.${idx + 1}`] = metric(
         jobs, 'jobs', period, 'year', LODES_SOURCE, LODES_URL, 'lodes',
-        { note: 'estimate', home_fips: homeFips, home_name: homeName },
+        { note: 'estimate', county_fips: c.fips, home_fips: homeFips, home_name: homeName },
       );
     });
   }
@@ -209,6 +209,7 @@ function hasCurrentFreshLodes(previous, counties, year) {
       const m = previous[`${c.key}.${f}`];
       if (!m || m.dataset !== 'lodes' || m.stale === true) return false;
       if (Number(m.period) < Number(targetPeriod) || m.period !== targetPeriod) return false;
+      if (m.county_fips !== c.fips) return false;
     }
   }
   return true;
@@ -264,11 +265,14 @@ export async function fetchLodes(
     throw new Error(`LODES: no published OD files found between ${thisYear - 5} and ${thisYear - 1}`);
   }
 
-  // Skip downloading the large (~10 MB) .csv.gz files when the saved year is already the newest.
+  // Skip downloading the large (~10 MB) .csv.gz files when the saved year and county codes match.
   if (hasCurrentFreshLodes(previous, counties, latestYear)) {
+    const allowedKeys = new Set(counties.map((c) => c.key));
     const kept = {};
     for (const [k, m] of Object.entries(previous)) {
-      if (m && m.dataset === 'lodes') kept[k] = { ...m, stale: false };
+      if (m && m.dataset === 'lodes' && allowedKeys.has(k.split('.')[0])) {
+        kept[k] = { ...m, stale: false };
+      }
     }
     return kept;
   }

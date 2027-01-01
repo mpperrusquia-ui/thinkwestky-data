@@ -403,10 +403,10 @@
       }));
     }
 
-    return `<p class="section-note">Estimates of where people who hold jobs located inside the county live (all jobs, LODES 8). This measures jobs located in the county, not residents who work elsewhere.</p>
+    return `<p class="section-note">Estimates of where people who hold jobs located inside the county live (all jobs). This measures jobs located in the county, not residents who work elsewhere. Totals differ from Jobs and wages above because the two federal sources cover different years and slightly different sets of jobs.</p>
       ${summary.html}
       ${inflowBlocks.join('\n')}
-      ${asOf([...summary.metrics, ...inflowMetrics], 'Figures are Census LEHD estimates for jobs located in the county (in-state and out-of-state worker homes combined). Out-commuting of residents to other counties is not shown.')}`;
+      ${asOf([...summary.metrics, ...inflowMetrics], 'Figures are Census Bureau estimates for jobs located in the county (in-state and out-of-state worker homes combined). Out-commuting of residents to other counties is not shown.')}`;
   }
 
   function cellSigned(m) {
@@ -483,7 +483,7 @@
       });
     }
 
-    return `<p class="section-note">Annual July 1 population estimates from the Census Population Estimates Program. Each new vintage revises every year back to 2020. These single-year July 1 figures differ from the 5-year American Community Survey average in Demographics below.</p>
+    return `<p class="section-note">Annual July 1 population estimates from the Census Population Estimates Program. Each new annual release revises every year back to 2020. These single-year July 1 figures differ from the 5-year American Community Survey average in Demographics below.</p>
       ${yearTableHtml}
       ${compHtml}
       ${asOf([...yearCsv.map((r) => r.m), ...compMetrics], 'Single-year July 1 estimates; each release revises all prior years back to 2020.')}`;

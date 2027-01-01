@@ -138,6 +138,7 @@ section[hidden] { display: none; }
 /* ------------------------------------------------------------ tables */
 
 .table-block { margin: 8px 0 4px; }
+.table-block + .table-block { margin-top: 24px; }
 .table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: .9rem; }
 @media (min-width: 640px) { table { font-size: .95rem; } }

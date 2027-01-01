@@ -2479,3 +2479,54 @@ test('G3: industry figures are readable at 320px without sideways scrolling and 
     }
   }
 });
+
+test('G5: visitor notes use plain words and explain why job totals differ, and Download CSV has visible spacing above the next table heading', async () => {
+  const { qcew, lodes, popest } = await buildRecorded3cMetrics();
+  const baseData = JSON.parse(FIXTURE_DATA);
+  const fullData = { ...baseData, metrics: { ...baseData.metrics, ...qcew, ...lodes, ...popest } };
+
+  await withTestBrowser(
+    makeStaticHandler({ getData: () => ({ body: JSON.stringify(fullData) }) }),
+    async ({ baseUrl, evalPage, navigate, setViewport, exceptions, consoleErrors }) => {
+      await setViewport(1280, 900, false);
+      await navigate(`${baseUrl}/`, 900);
+      const info = await evalPage(`(() => {
+        const notes = [...document.querySelectorAll('.section-note')].map((el) => el.textContent.trim());
+        const commNote = document.querySelector('#commuting .section-note')?.textContent?.trim() || '';
+        const popNote = document.querySelector('#population .section-note')?.textContent?.trim() || '';
+        const asOfNotes = [...document.querySelectorAll('#commuting .asof, #population .asof')].map((el) => el.textContent.trim());
+        const gaps = [];
+        for (const secId of ['jobs', 'commuting', 'population']) {
+          const blocks = [...document.querySelectorAll('#' + secId + ' .table-block')];
+          for (let i = 0; i < blocks.length - 1; i++) {
+            const btn = blocks[i].querySelector('.btn-csv');
+            const nextCap = blocks[i + 1].querySelector('caption');
+            if (btn && nextCap) {
+              gaps.push({
+                secId,
+                gap: Math.round(nextCap.getBoundingClientRect().top - btn.getBoundingClientRect().bottom),
+              });
+            }
+          }
+        }
+        return { notes, commNote, popNote, asOfNotes, gaps };
+      })()`);
+
+      // Plain words in visitor notes (keep official names in source lines)
+      assert.doesNotMatch(info.commNote, /\bLODES\b/i, `Commuting visitor note still mentions LODES: ${info.commNote}`);
+      assert.doesNotMatch(info.popNote, /\bvintage\b/i, `Population visitor note still mentions vintage: ${info.popNote}`);
+      // Official source names still present in source lines
+      assert.ok(info.asOfNotes.some((t) => /LODES 8/.test(t)), 'Official LODES 8 name must remain in source line');
+      assert.ok(info.asOfNotes.some((t) => /Vintage 2025/.test(t)), 'Official Vintage 2025 name must remain in source line');
+      // Short note explaining why the two job totals differ
+      assert.match(info.commNote, /differ.*Jobs and wages|different year|different.*source/i, `Commuting note must briefly explain why the two job totals differ: ${info.commNote}`);
+      // Spacing between Download CSV button and the next table caption (>= 16px)
+      assert.ok(info.gaps.length >= 4, `Expected >=4 adjacent table pairs, got ${info.gaps.length}`);
+      for (const g of info.gaps) {
+        assert.ok(g.gap >= 16, `${g.secId}: Download CSV too close to next table caption (${g.gap}px < 16px)`);
+      }
+      assert.deepEqual(exceptions, []);
+      assert.deepEqual(consoleErrors, []);
+    },
+  );
+});

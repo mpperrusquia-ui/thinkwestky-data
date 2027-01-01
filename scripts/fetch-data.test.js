@@ -2357,3 +2357,51 @@ test('G4: accepts disclosed industry with 0 jobs and $0 pay, rejects $0 pay when
     'Expected county total $0 pay to fail',
   );
 });
+
+test('G5: LODES re-downloads when a county FIPS changes even if key and year match', async () => {
+  const zlib = await import('node:zlib');
+  const countyTxt = readFileSync(new URL('./fixtures/national-county-2020-recorded-excerpt.txt', import.meta.url), 'utf8');
+  const mainGz = zlib.gzipSync(Buffer.from(
+    'w_geocode,h_geocode,S000\n'
+    + '210750000000001,210750000000001,705\n'
+    + '210750000000001,210830000000001,1415\n'
+    + '210830000000001,210830000000001,5000\n'
+    + '210830000000001,210750000000001,800\n',
+  ));
+  const auxGz = zlib.gzipSync(Buffer.from('w_geocode,h_geocode,S000\n210830000000001,471310000000001,200\n'));
+
+  const origFetch = globalThis.fetch;
+  let getCount = 0;
+  try {
+    globalThis.fetch = async (url, opts = {}) => {
+      const u = String(url);
+      const method = opts.method || 'GET';
+      if (method !== 'HEAD') getCount++;
+      if (u.includes('national_county2020.txt')) return new Response(countyTxt, { status: 200 });
+      if (u.includes('_JT00_2024.csv.gz')) {
+        if (method === 'HEAD') return new Response(null, { status: 200 });
+        const buf = u.includes('_main_') ? mainGz : auxGz;
+        return new Response(buf, { status: 200, headers: { 'Content-Length': String(buf.byteLength) } });
+      }
+      return new Response('not found', { status: 404 });
+    };
+
+    const initial = await fetchLodes(
+      [{ key: 'fulton', name: 'Fulton County', state: 'KY', fips: '21075' }],
+      { now: new Date('2026-12-30T12:00:00Z'), retries: 0 },
+    );
+    assert.equal(initial['fulton.lodes_jobs_total'].value, 2120);
+
+    // Same key ('fulton'), same year (2024), corrected FIPS (21075 -> 21083): MUST NOT skip!
+    getCount = 0;
+    const corrected = await fetchLodes(
+      [{ key: 'fulton', name: 'Graves County', state: 'KY', fips: '21083' }],
+      { now: new Date('2026-12-30T12:00:00Z'), previous: initial, retries: 0 },
+    );
+    assert.equal(getCount, 3, 'Must re-download LODES when county FIPS changed');
+    assert.equal(corrected['fulton.lodes_jobs_total'].value, 6000);
+    assert.equal(corrected['fulton.lodes_jobs_total'].county_fips, '21083');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
