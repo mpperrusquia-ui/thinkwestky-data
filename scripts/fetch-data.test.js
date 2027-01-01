@@ -13,7 +13,7 @@ import { runRefresh } from '../base/core/refresh.js';
 import { buildSite } from '../base/core/build.js';
 import { buildBlsMetrics as _buildBlsMetrics, buildLmaMetrics, fetchBls, indexSeries, lausSeriesId } from '../base/adapters/bls-laus.js';
 import { fetchQcew, parseQcewCsv } from '../base/adapters/bls-qcew.js';
-import { aggregateLodesGzipStream, fetchLodes, parseCountyNamesTxt } from '../base/adapters/census-lodes.js';
+import { aggregateLodesGzipStream, buildLodesMetrics, fetchLodes, parseCountyNamesTxt } from '../base/adapters/census-lodes.js';
 import { decodePopestBuffer, fetchPopest, parsePopestCsv } from '../base/adapters/census-popest.js';
 import { buildCensusMetrics as _buildCensusMetrics, fetchCensus, groupCountiesByState, resolveCensusVars } from '../base/adapters/census-acs.js';
 import { buildSchoolMetrics, fetchSchools as _fetchSchools, groupDistrictsByState } from '../base/adapters/ccd-schools.js';
@@ -153,8 +153,12 @@ function validateLiveData(doc) {
   assert.ok(entries.length > 0, 'data.json metrics must not be empty');
   for (const [k, m] of entries) {
     assert.ok(m && typeof m === 'object' && !Array.isArray(m), `${k}: metric must be an object`);
-    assert.equal(typeof m.value, 'number', `${k}: value must be a number`);
-    assert.ok(Number.isFinite(m.value), `${k}: value must be finite`);
+    if (m.disclosed === false) {
+      assert.equal(m.value, null, `${k}: undisclosed value must be null`);
+    } else {
+      assert.equal(typeof m.value, 'number', `${k}: value must be a number`);
+      assert.ok(Number.isFinite(m.value), `${k}: value must be finite`);
+    }
     assert.ok(typeof m.unit === 'string' && m.unit.length > 0, `${k}: missing unit`);
     assert.ok(typeof m.period === 'string' && m.period.length > 0, `${k}: missing period`);
     assert.ok(typeof m.source === 'string' && m.source.length > 0, `${k}: missing source`);
@@ -2133,4 +2137,88 @@ test('3C PopEst: decodes non-UTF-8 Latin-1 CSV, parses recorded 2020-2025 Fulton
   } finally {
     globalThis.fetch = origFetch;
   }
+});
+
+test('G1: validateLiveData accepts all 3 new sources with undisclosed null rows (as-is, next quarter, all stale, added county) and still rejects plain null', async () => {
+  const { Readable } = await import('node:stream');
+  const baseDoc = JSON.parse(readFileSync(new URL('./fixtures/data-2026-12-05.json', import.meta.url), 'utf8'));
+  const counties = [
+    { key: 'fulton', name: 'Fulton County', state: 'KY', fips: '21075' },
+    { key: 'hickman', name: 'Hickman County', state: 'KY', fips: '21105' },
+  ];
+
+  // Build combined data file by running the real adapters on the recorded fixtures.
+  const qcewMetrics = {
+    ...parseQcewCsv(readFileSync(new URL('./fixtures/qcew-21075-2026q2-recorded.csv', import.meta.url), 'utf8'), counties[0], 2026, 2),
+    ...parseQcewCsv(readFileSync(new URL('./fixtures/qcew-21105-2026q2-recorded.csv', import.meta.url), 'utf8'), counties[1], 2026, 2),
+  };
+  const countyNames = parseCountyNamesTxt(readFileSync(new URL('./fixtures/national-county-2020-recorded-excerpt.txt', import.meta.url), 'utf8'));
+  const lodesStats = new Map(counties.map((c) => [c.fips, { total: 0, residents: 0, byHome: new Map() }]));
+  await aggregateLodesGzipStream(
+    Readable.from([readFileSync(new URL('./fixtures/lodes-ky-main-2024-recorded-excerpt.csv.gz', import.meta.url))]),
+    new Set(['21075', '21105']),
+    lodesStats,
+  );
+  await aggregateLodesGzipStream(
+    Readable.from([readFileSync(new URL('./fixtures/lodes-ky-aux-2024-recorded-excerpt.csv.gz', import.meta.url))]),
+    new Set(['21075', '21105']),
+    lodesStats,
+  );
+  const lodesMetrics = buildLodesMetrics(2024, counties, lodesStats, countyNames);
+  const popestMetrics = parsePopestCsv(
+    decodePopestBuffer(readFileSync(new URL('./fixtures/popest-2025-recorded-excerpt.csv', import.meta.url))),
+    counties,
+    2025,
+  );
+
+  const combined = {
+    generated: '2026-12-30T14:00:00Z',
+    last_checked: '2026-12-30T14:00:00Z',
+    metrics: { ...baseDoc.metrics, ...qcewMetrics, ...lodesMetrics, ...popestMetrics },
+  };
+  assert.equal(combined.metrics['fulton.qcew_ind.1022.avg_weekly_wage'].value, null);
+  assert.equal(combined.metrics['fulton.qcew_ind.1022.avg_weekly_wage'].disclosed, false);
+
+  // 1. As-is (contains real undisclosed null metrics from QCEW)
+  validateLiveData(combined);
+
+  // 2. Next quarter
+  const nextQuarter = structuredClone(combined);
+  nextQuarter.generated = '2027-03-05T14:00:00Z';
+  nextQuarter.last_checked = '2027-03-05T14:00:00Z';
+  for (const m of Object.values(nextQuarter.metrics)) {
+    if (m.dataset === 'qcew') m.period = '2026-Q3';
+  }
+  validateLiveData(nextQuarter);
+
+  // 3. All sources stale (including undisclosed rows)
+  const allStale = structuredClone(combined);
+  for (const m of Object.values(allStale.metrics)) m.stale = true;
+  validateLiveData(allStale);
+
+  // 4. Added third county (synthetic county with BLS, QCEW including undisclosed row, LODES, PopEst, Census)
+  const addedCounty = structuredClone(combined);
+  for (const [k, m] of Object.entries(combined.metrics)) {
+    if (k.startsWith('hickman.')) {
+      addedCounty.metrics[k.replace(/^hickman\./, 'graves.')] = structuredClone(m);
+    }
+  }
+  validateLiveData(addedCounty);
+
+  // 5. Strictness preserved: plain null (without disclosed:false), disclosed:false with numeric 0, or missing metadata still fail
+  const plainNull = structuredClone(combined);
+  plainNull.metrics['fulton.qcew_jobs'] = { ...plainNull.metrics['fulton.qcew_jobs'], value: null };
+  assert.throws(() => validateLiveData(plainNull), /value must be a number/);
+
+  const disclosedTrueNull = structuredClone(combined);
+  disclosedTrueNull.metrics['fulton.qcew_ind.1022.jobs'] = { ...disclosedTrueNull.metrics['fulton.qcew_ind.1022.jobs'], disclosed: true };
+  assert.throws(() => validateLiveData(disclosedTrueNull), /value must be a number/);
+
+  const suppressedWithZero = structuredClone(combined);
+  suppressedWithZero.metrics['fulton.qcew_ind.1022.jobs'] = { ...suppressedWithZero.metrics['fulton.qcew_ind.1022.jobs'], value: 0 };
+  assert.throws(() => validateLiveData(suppressedWithZero), /undisclosed value must be null/);
+
+  const suppressedMissingSource = structuredClone(combined);
+  suppressedMissingSource.metrics['fulton.qcew_ind.1022.jobs'] = { ...suppressedMissingSource.metrics['fulton.qcew_ind.1022.jobs'], source: '' };
+  assert.throws(() => validateLiveData(suppressedMissingSource), /missing source/);
 });
