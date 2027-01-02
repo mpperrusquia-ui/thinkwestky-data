@@ -3056,7 +3056,7 @@ test('J5: run-base.mjs warns clearly when BASE_DIR commit does not match BASE_VE
     cpSync(path.join(ROOT, 'starter'), proj, { recursive: true });
 
     const headHash = execFileSync('git', ['-C', ROOT, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-    const prevHash = execFileSync('git', ['-C', ROOT, 'rev-parse', 'HEAD~1'], { encoding: 'utf8' }).trim();
+    const prevHash = 'a'.repeat(40); // any other hash; GitHub Actions checks out only one commit, so HEAD~1 may not exist
     assert.notEqual(headHash, prevHash);
 
     const childEnv = (baseDir) => {
