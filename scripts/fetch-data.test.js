@@ -2802,3 +2802,65 @@ test('J2: starter/ template copies into an empty folder, has no base code or bra
   assert.match(guide, /"counties"\s*:/, 'docs/NEW-BUILD.md must include a complete example config.json');
   assert.match(guide, /Deploy site[\s\S]{0,200}(fail|red|no data)/i, 'docs/NEW-BUILD.md must explain the expected first-push Deploy site failure before data exists');
 });
+
+test('J3: docs/UPDATING-THE-BASE.md rolls back BASE_VERSION without reverting monthly refresh data', () => {
+  const doc = readFileSync(path.join(ROOT, 'docs', 'UPDATING-THE-BASE.md'), 'utf8');
+  const codeBlocks = [...doc.matchAll(/```[\w-]*\n([\s\S]*?)```/g)].map((m) => m[1]).join('\n');
+  assert.doesNotMatch(codeBlocks, /git\s+revert\s+HEAD/, 'Rollback commands must NEVER tell users to run git revert HEAD');
+  assert.match(codeBlocks, /git\s+pull/, 'Rollback commands must pull latest changes first');
+  assert.match(codeBlocks, /BASE_VERSION/, 'Rollback commands must write previous hash back to BASE_VERSION');
+  assert.match(codeBlocks, /git\s+add\s+BASE_VERSION/, 'Rollback commands must stage BASE_VERSION');
+
+  // End-to-end git test: update base -> add monthly refresh commit -> follow rollback steps -> old base returns & new data stays!
+  const tmp = mkdtempSync(path.join(os.tmpdir(), 'twky-j3-rollback-'));
+  try {
+    const bare = path.join(tmp, 'origin.git');
+    const work = path.join(tmp, 'site');
+    const bot = path.join(tmp, 'bot');
+    const oldHash = '1111111111111111111111111111111111111111';
+    const newHash = '2222222222222222222222222222222222222222';
+    const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' });
+
+    execFileSync('git', ['init', '--bare', bare]);
+    mkdirSync(path.join(work, 'build', 'data'), { recursive: true });
+    git(work, 'init', '-b', 'main');
+    git(work, 'config', 'user.name', 'Test User');
+    git(work, 'config', 'user.email', 'test@example.org');
+    writeFileSync(path.join(work, 'BASE_VERSION'), `${oldHash}\n`);
+    writeFileSync(path.join(work, 'build', 'data', 'data.json'), '{"generated":"2026-12-05T12:00:00Z","metrics":{"m":1}}\n');
+    git(work, 'add', '.');
+    git(work, 'commit', '-m', 'Initial');
+    git(work, 'remote', 'add', 'origin', bare);
+    git(work, 'push', '-u', 'origin', 'main');
+
+    // Step 1: Update base and push
+    writeFileSync(path.join(work, 'BASE_VERSION'), `${newHash}\n`);
+    git(work, 'add', 'BASE_VERSION');
+    git(work, 'commit', '-m', 'Update base to 2222222');
+    git(work, 'push', 'origin', 'main');
+
+    // Step 2: Monthly refresh lands on origin/main from GitHub Actions bot
+    execFileSync('git', ['clone', '--branch', 'main', bare, bot]);
+    git(bot, 'config', 'user.name', 'github-actions[bot]');
+    git(bot, 'config', 'user.email', 'bot@users.noreply.github.com');
+    writeFileSync(path.join(bot, 'build', 'data', 'data.json'), '{"generated":"2027-01-05T12:00:00Z","metrics":{"m":2}}\n');
+    git(bot, 'add', 'build/data/data.json');
+    git(bot, 'commit', '-m', 'Refresh data (2027-01-05)');
+    git(bot, 'push', 'origin', 'main');
+
+    // Step 3: Follow docs/UPDATING-THE-BASE.md rollback steps in work
+    git(work, 'checkout', 'main');
+    git(work, 'pull', '--ff-only', 'origin', 'main');
+    writeFileSync(path.join(work, 'BASE_VERSION'), `${oldHash}\n`);
+    git(work, 'add', 'BASE_VERSION');
+    git(work, 'commit', '-m', 'Roll back base to 1111111');
+    git(work, 'push', 'origin', 'main');
+
+    assert.equal(readFileSync(path.join(work, 'BASE_VERSION'), 'utf8').trim(), oldHash, 'BASE_VERSION must return to old hash');
+    const finalData = JSON.parse(readFileSync(path.join(work, 'build', 'data', 'data.json'), 'utf8'));
+    assert.equal(finalData.generated, '2027-01-05T12:00:00Z', 'Monthly refresh data must NOT be undone by base rollback');
+    assert.equal(finalData.metrics.m, 2);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

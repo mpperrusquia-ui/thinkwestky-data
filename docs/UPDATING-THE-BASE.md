@@ -55,8 +55,8 @@ BASE_DIR=/path/to/thinkwestky-data npm run build
 
 # Option B: fetch the exact pinned hash from GitHub into .base/ and test
 rm -rf .base
-npm test
 npm run build
+npm test
 ```
 
 Verify:
@@ -96,20 +96,32 @@ GitHub Actions (`pages.yml`) automatically builds `_site/` using the new
 ## Step 5: Going back (rolling back)
 
 If anything looks wrong after updating — locally or after publishing — you can
-return to the previous base version in seconds:
+return to the previous base version without touching your data:
 
 - **Before committing:**
   ```bash
   git checkout -- BASE_VERSION
   rm -rf .base
-  npm test && npm run build
+  npm run build && npm test
   ```
-- **After committing (or after publishing on GitHub):**
+- **After committing or after publishing on GitHub:**
+  First pull the latest changes so you keep any monthly data refreshes that
+  have landed on `main`, then put the previous 40-character base commit hash
+  back into `BASE_VERSION`, test, commit only `BASE_VERSION`, and push:
   ```bash
-  git revert HEAD
+  git checkout main
+  git pull --ff-only origin main
+  printf '%s\n' '<PREVIOUS_40_CHAR_BASE_HASH>' > BASE_VERSION
+  rm -rf .base
+  npm run build && npm test
+  git add BASE_VERSION
+  git commit -m "Roll back base to <short-hash>"
   git push origin main
   ```
-  Or write the previous 40-character hash back into `BASE_VERSION`, commit, and
-  push. `pages.yml` rebuilds `_site/` from the previous base hash, generates its
+  *(Do not run `git revert HEAD` — if a monthly `"Refresh data"` commit has
+  landed since the base update, reverting the latest commit would undo your
+  new data instead of the base version.)*
+
+  `pages.yml` rebuilds `_site/` from the previous base hash, generates its
   previous service worker version, and republishes automatically. Your
   `build/data/data.json` is never lost during a base rollback.
