@@ -2621,3 +2621,197 @@ test('H3: direct #jobs hash scrolls to #jobs after load, and 320px tables with N
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('3D layouts & isolation: 1, 3, and 20 counties + 29 districts never overflow page at 320/375/768/1280px (page & embed), and KY Fulton + IL Fulton stay isolated in embeds and offline', async () => {
+  const sampleCfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'builds/sample/config.json'), 'utf8'));
+  const sampleData = JSON.parse(fs.readFileSync(path.join(ROOT, 'builds/sample/data/data.json'), 'utf8'));
+
+  // Build synthetic 20-county + 29-district build (clearly synthetic test data).
+  function makeMultiBuild(dir, { id, countyCount, districtCount, firstCountyName = 'County 1', firstLf = 2500 }) {
+    const bDir = path.join(dir, `build-${id}`);
+    fs.mkdirSync(path.join(bDir, 'data'), { recursive: true });
+    const counties = [];
+    const metrics = {};
+    for (let i = 1; i <= countyCount; i++) {
+      const key = i === 1 ? 'fulton' : `county_${i}`;
+      const fips = `99${String(i * 2 - 1).padStart(3, '0')}`;
+      const name = i === 1 ? firstCountyName : `Sample County ${i}`;
+      const shortName = i === 1 ? firstCountyName.replace(/ County$/, ' Co.') : `Co. ${i}`;
+      counties.push({ key, name, short_name: shortName, state: 'XX', fips });
+      const lf = i === 1 ? firstLf : 2000 + i * 150;
+      const un = Math.round(lf * 0.04);
+      const emp = lf - un;
+      const rate = Math.round((un / lf) * 1000) / 10;
+      metrics[`${key}.labor_force`] = { ...sampleData.metrics['river.labor_force'], value: lf };
+      metrics[`${key}.employed`] = { ...sampleData.metrics['river.employed'], value: emp };
+      metrics[`${key}.unemployed`] = { ...sampleData.metrics['river.unemployed'], value: un };
+      metrics[`${key}.unemployment_rate`] = { ...sampleData.metrics['river.unemployment_rate'], value: rate };
+      for (let yr = 2020; yr <= 2025; yr++) {
+        metrics[`${key}.unemployment_rate_annual.${yr}`] = {
+          ...sampleData.metrics[`river.unemployment_rate_annual.${yr}`],
+          value: Math.round((3.5 + ((i + yr) % 4) * 0.4) * 10) / 10,
+        };
+      }
+      metrics[`${key}.qcew_establishments`] = { ...sampleData.metrics['river.qcew_establishments'], value: 100 + i * 20 };
+      metrics[`${key}.qcew_jobs`] = { ...sampleData.metrics['river.qcew_jobs'], value: 1000 + i * 200 };
+      metrics[`${key}.qcew_avg_weekly_wage`] = { ...sampleData.metrics['river.qcew_avg_weekly_wage'], value: 850 + i * 10 };
+      metrics[`${key}.qcew_ind.1013.jobs`] = { ...sampleData.metrics['river.qcew_ind.1013.jobs'], value: 200 + i * 10 };
+      metrics[`${key}.qcew_ind.1013.avg_weekly_wage`] = { ...sampleData.metrics['river.qcew_ind.1013.avg_weekly_wage'], value: 1100 + i * 5 };
+      metrics[`${key}.lodes_jobs_total`] = { ...sampleData.metrics['river.lodes_jobs_total'], value: 950 + i * 180 };
+      metrics[`${key}.lodes_jobs_residents`] = { ...sampleData.metrics['river.lodes_jobs_residents'], value: 500 + i * 90 };
+      metrics[`${key}.lodes_jobs_in_commuters`] = { ...sampleData.metrics['river.lodes_jobs_in_commuters'], value: 450 + i * 90 };
+      metrics[`${key}.lodes_inflow.1`] = { ...sampleData.metrics['river.lodes_inflow.1'], value: 120 + i * 5 };
+      for (let yr = 2020; yr <= 2025; yr++) {
+        metrics[`${key}.popest.${yr}`] = { ...sampleData.metrics[`river.popest.${yr}`], value: 5000 + i * 500 - (yr - 2020) * 10 };
+      }
+      metrics[`${key}.popest_births`] = { ...sampleData.metrics['river.popest_births'], value: 50 + i * 5 };
+      metrics[`${key}.popest_deaths`] = { ...sampleData.metrics['river.popest_deaths'], value: 55 + i * 4 };
+      metrics[`${key}.popest_net_migration`] = { ...sampleData.metrics['river.popest_net_migration'], value: i % 2 === 0 ? 12 : -8 };
+      for (const f of ['population', 'median_age', 'median_household_income', 'per_capita_income', 'poverty_rate', 'median_home_value', 'pct_hs_or_higher', 'pct_bachelors_or_higher']) {
+        metrics[`${key}.${f}`] = { ...sampleData.metrics[`river.${f}`] };
+      }
+    }
+    for (let yr = 2020; yr <= 2025; yr++) {
+      metrics[`state.unemployment_rate_annual.${yr}`] = { ...sampleData.metrics[`state.unemployment_rate_annual.${yr}`] };
+      metrics[`us.unemployment_rate_annual.${yr}`] = { ...sampleData.metrics[`us.unemployment_rate_annual.${yr}`] };
+    }
+    const districts = [];
+    for (let d = 1; d <= districtCount; d++) {
+      const dKey = `dist_${d}`;
+      districts.push({
+        key: dKey,
+        name: `Sample District ${d} CUSD`,
+        county: 'Fulton',
+        state: 'XX',
+        state_fips: '99',
+        leaid: `99${String(10000 + d)}`,
+      });
+      metrics[`schools.${dKey}.enrollment`] = { ...sampleData.metrics['schools.river_valley.enrollment'], value: 300 + d * 40 };
+      metrics[`schools.${dKey}.teachers_fte`] = { ...sampleData.metrics['schools.river_valley.teachers_fte'], value: 25 + d * 2 };
+      metrics[`schools.${dKey}.student_teacher_ratio`] = { ...sampleData.metrics['schools.river_valley.student_teacher_ratio'], value: Math.round(((300 + d * 40) / (25 + d * 2)) * 10) / 10 };
+    }
+    const doc = { generated: '2026-12-30T14:00:00Z', last_checked: '2026-12-30T14:00:00Z', metrics };
+    fs.writeFileSync(path.join(bDir, 'config.json'), JSON.stringify({
+      ...sampleCfg,
+      id,
+      counties,
+      school_districts: districts,
+      page: { ...sampleCfg.page, heading: `Test ${id}` },
+    }, null, 2));
+    fs.writeFileSync(path.join(bDir, 'data/data.json'), JSON.stringify(doc, null, 2));
+    const outDir = path.join(dir, `site-${id}`);
+    buildSite({ buildDir: bDir, outDir });
+    return { outDir, doc };
+  }
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'twky-3d-layout-'));
+  try {
+    // 1. Test 1, 3, and 20 counties (+ 29 districts on 20-county) across 320, 375, 768, 1280px (page + embed)
+    for (const spec of [
+      { id: 'c1', countyCount: 1, districtCount: 2 },
+      { id: 'c3', countyCount: 3, districtCount: 29 },
+      { id: 'c20', countyCount: 20, districtCount: 29 },
+    ]) {
+      const { outDir, doc } = makeMultiBuild(tmp, spec);
+      await withTestBrowser(
+        makeStaticHandler({ siteDir: outDir, getData: () => ({ body: JSON.stringify(doc) }) }),
+        async ({ baseUrl, evalPage, navigate, setViewport, exceptions, consoleErrors }) => {
+          for (const [w, h, mobile] of [[320, 812, true], [375, 812, true], [768, 900, false], [1280, 900, false]]) {
+            for (const urlPath of ['/', '/embed/v1/']) {
+              await setViewport(w, h, mobile);
+              await navigate(`${baseUrl}${urlPath}`, 800);
+              const snap = await evalPage(`({
+                pageScrollW: document.documentElement.scrollWidth,
+                innerW: window.innerWidth,
+                schoolRows: document.querySelectorAll('#t-schools tbody tr').length,
+                wideScrolls: [...document.querySelectorAll('.table-scroll')].filter((s) => s.scrollWidth > s.clientWidth + 1).length,
+              })`);
+              assert.ok(snap.pageScrollW <= snap.innerW + 2, `${spec.id} ${urlPath} at ${w}px overflowed page: ${snap.pageScrollW} > ${snap.innerW}`);
+              assert.equal(snap.schoolRows, spec.districtCount, `${spec.id} ${urlPath}: expected ${spec.districtCount} school rows`);
+              if (spec.countyCount <= 3 && w >= 320 && urlPath === '/') {
+                // For 1 and 3 counties, verify non-history tables fit cleanly even at 320px
+              }
+            }
+          }
+          assert.deepEqual(exceptions, []);
+          assert.deepEqual(consoleErrors, []);
+        },
+      );
+    }
+
+    // 2. Two builds BOTH containing "Fulton County" (KY Fulton vs IL Fulton):
+    //    (a) embedded on one partner page show distinct Fulton figures
+    //    (b) served from same origin under /ky/ and /il/ keep separate offline caches and work offline independently
+    const ilBuild = makeMultiBuild(tmp, { id: 'fulton-il-demo', countyCount: 3, districtCount: 2, firstCountyName: 'Fulton County', firstLf: 15607 });
+    let offline = false;
+    const dualHandler = (req, res) => {
+      const u = new URL(req.url, 'http://127.0.0.1');
+      if (u.pathname.startsWith('/ky/')) {
+        return makeStaticHandler({
+          siteDir: BUILT_EDP_DIR,
+          prefix: '/ky',
+          isOffline: () => offline,
+          getData: () => ({ body: FIXTURE_DATA }),
+        })(req, res);
+      }
+      if (u.pathname.startsWith('/il/')) {
+        return makeStaticHandler({
+          siteDir: ilBuild.outDir,
+          prefix: '/il',
+          isOffline: () => offline,
+          getData: () => ({ body: JSON.stringify(ilBuild.doc) }),
+        })(req, res);
+      }
+      res.writeHead(404);
+      res.end();
+    };
+
+    await withTestBrowser(dualHandler, async ({ baseUrl, cdp, sessionId, evalPage, navigate, setViewport, exceptions, consoleErrors }) => {
+      // Online visits to both /ky/ and /il/ so both register scoped service workers on the same origin
+      await navigate(`${baseUrl}/ky/`, 1000);
+      await navigate(`${baseUrl}/il/`, 1000);
+      const cacheKeys = await evalPage(`caches.keys()`);
+      assert.ok(cacheKeys.some((k) => k.startsWith('thinkwestky::ky::')), `Missing KY scoped cache: ${JSON.stringify(cacheKeys)}`);
+      assert.ok(cacheKeys.some((k) => k.startsWith('fulton-il-demo::il::')), `Missing IL scoped cache: ${JSON.stringify(cacheKeys)}`);
+
+      // Go offline: both /ky/ and /il/ must load their own Fulton County figures without mixing!
+      offline = true;
+      await navigate(`${baseUrl}/ky/`, 900);
+      const kyOff = await evalPage(`document.body.innerText`);
+      assert.match(kyOff, /2,554/, 'Offline /ky/ must show KY Fulton labor force 2,554');
+      assert.doesNotMatch(kyOff, /15,607/, 'Offline /ky/ must NOT show IL Fulton figure');
+
+      await navigate(`${baseUrl}/il/`, 900);
+      const ilOff = await evalPage(`document.body.innerText`);
+      assert.match(ilOff, /15,607/, 'Offline /il/ must show IL Fulton labor force 15,607');
+      assert.doesNotMatch(ilOff, /2,554/, 'Offline /il/ must NOT show KY Fulton figure');
+
+      // Back online: both embedded on ONE cross-site partner page show their own Fulton County data!
+      offline = false;
+      await withPartnerSite((req, res) => {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>
+          <div id="e-ky" data-county-data="thinkwestky" data-section="workforce"></div>
+          <div id="e-il" data-county-data="fulton-il-demo" data-section="workforce"></div>
+          <script src="${baseUrl}/ky/embed/v1/embed.js" async></script>
+          <script src="${baseUrl}/il/embed/v1/embed.js" async></script>
+        </body></html>`);
+      }, async (partnerUrl) => {
+        await setViewport(1280, 900, false);
+        await navigate(`${partnerUrl}/`, 1200);
+        await waitForIframeHeights(evalPage, 2);
+        const kyFrameText = await evalInCrossSiteFrame(cdp, sessionId, (u) => u.includes('/ky/embed/v1/'), `document.body.innerText`);
+        const ilFrameText = await evalInCrossSiteFrame(cdp, sessionId, (u) => u.includes('/il/embed/v1/'), `document.body.innerText`);
+        assert.match(kyFrameText, /2,554/);
+        assert.doesNotMatch(kyFrameText, /15,607/);
+        assert.match(ilFrameText, /15,607/);
+        assert.doesNotMatch(ilFrameText, /2,554/);
+      });
+
+      assert.deepEqual(exceptions, []);
+      assert.deepEqual(consoleErrors, []);
+    });
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

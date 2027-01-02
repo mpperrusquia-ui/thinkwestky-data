@@ -73,6 +73,8 @@ Urban/NCES           (base/core + adapters)                                     
 | `docs/ThinkWestKYupdate.md` | Full project documentation |
 | `docs/EMBED.md` | Guide for embedding the tool on another website (snippets, WordPress, CSP) |
 | `docs/ADDING-A-SOURCE.md` | Developer guide for adding an optional data source adapter to `base/` |
+| `docs/NEW-BUILD.md` | Step-by-step guide for creating and publishing a new county data site from scratch |
+| `docs/UPDATING-THE-BASE.md` | How a site updates its pinned `BASE_VERSION` hash, tests it, and rolls back |
 
 ---
 

@@ -58,7 +58,17 @@ Add a single file, `base/adapters/<agency>-<dataset>.js`, exporting:
   - Counties matched by full 5-digit FIPS (`county.fips`), never 3-digit codes.
 
 Check required columns explicitly and throw a clear error if any column is
-missing, a configured county is absent, or a download is empty or truncated.
+missing or a download is empty or truncated.
+
+**Partial missing counties or districts (H1):** If one configured county or
+school district is absent from an otherwise valid agency reply, do **not** fail
+the whole source. Update the counties or districts that are present, record each
+missing entity in `metrics[PARTIAL_MISSING]` (`{ keyPrefix, label, reason }`
+using `PARTIAL_MISSING` from `base/core/http.js`), and throw only when **all**
+configured counties or districts are missing (or when a schema/network/truncation
+error affects the file itself). `runRefresh()` keeps prior figures for only the
+missing entity marked `stale: true`, logs its name, exits `2`, and opens an
+alert issue while healthy counties stay fresh.
 
 ---
 
@@ -115,8 +125,10 @@ missing, a configured county is absent, or a download is empty or truncated.
 Add unit tests in `scripts/fetch-data.test.js` covering:
 
 - Recorded agency data matching verified agency figures
-- Suppressed/hidden values (never `0`), missing county, wrong/missing column,
-  empty reply, truncated download, `404` (including January lag), `500`, timeout
+- Suppressed/hidden values (never `0`), one county missing (isolates only that
+  county as stale/absent with exit `2` while healthy counties stay fresh), all
+  counties missing (fails whole source), wrong/missing column, empty reply,
+  truncated download, `404` (including January lag), `500`, timeout
 - Older period/vintage rejected, newer period/vintage accepted, extreme values
   and big swings rejected, and source failure isolated as stale without blocking
   other sources
