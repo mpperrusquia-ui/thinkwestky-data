@@ -20,8 +20,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const argv = process.argv.slice(2);
     const buildDir = arg(argv, '--build') || (process.env.BUILD_DIR ? path.resolve(process.env.BUILD_DIR) : DEFAULT_BUILD_DIR);
     const outDir = arg(argv, '--out') || (process.env.OUT_DIR ? path.resolve(process.env.OUT_DIR) : DEFAULT_OUT_DIR);
-    const res = buildSite({ buildDir, outDir });
-    console.log(`Built ${res.files.length} files to ${path.relative(process.cwd(), res.outDir)} (sw ${res.version})`);
+    const allowEmptyData = argv.includes('--allow-empty-data');
+    const res = buildSite({ buildDir, outDir, allowEmptyData });
+    const note = res.emptyData ? ' [empty placeholder data — run refresh to populate figures]' : '';
+    console.log(`Built ${res.files.length} files to ${path.relative(process.cwd(), res.outDir)} (sw ${res.version})${note}`);
   } catch (err) {
     console.error(`ERROR: ${err.message}`);
     process.exit(1);

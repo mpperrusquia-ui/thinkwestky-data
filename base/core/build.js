@@ -443,7 +443,7 @@ function buildRuntimeConfig(config) {
   };
 }
 
-export function buildSite({ buildDir, outDir, dataFile = null }) {
+export function buildSite({ buildDir, outDir, dataFile = null, allowEmptyData = false }) {
   if (!buildDir) throw new Error('buildSite: buildDir is required');
   if (!outDir) throw new Error('buildSite: outDir is required');
 
@@ -455,18 +455,28 @@ export function buildSite({ buildDir, outDir, dataFile = null }) {
   assertSafeOutDir(resolvedOutDir, resolvedBuildDir);
 
   // 2. Validate data/data.json exists and contains non-empty metrics.
+  //    First-time setup may pass allowEmptyData: true ONLY when the file does not exist yet;
+  //    an existing corrupt/empty file is always rejected, and default builds always fail if missing.
   const resolvedDataFile = dataFile ? path.resolve(dataFile) : path.join(resolvedBuildDir, config.files.data);
+  let emptyData = false;
+  let dataBytes;
   if (!existsSync(resolvedDataFile)) {
-    throw new Error(`Data file not found: ${resolvedDataFile}`);
-  }
-  let parsedData;
-  try {
-    parsedData = JSON.parse(readFileSync(resolvedDataFile, 'utf8'));
-  } catch (err) {
-    throw new Error(`Invalid JSON in data file (${resolvedDataFile}): ${err.message}`);
-  }
-  if (!parsedData || typeof parsedData !== 'object' || !parsedData.metrics || Object.keys(parsedData.metrics).length === 0) {
-    throw new Error(`Data file contains no metrics: ${resolvedDataFile}`);
+    if (!allowEmptyData) {
+      throw new Error(`Data file not found: ${resolvedDataFile} (run refresh first, or pass --allow-empty-data for a first-time preview build without figures)`);
+    }
+    emptyData = true;
+    dataBytes = Buffer.from(`${JSON.stringify({ generated: null, last_checked: null, metrics: {} }, null, 2)}\n`);
+  } else {
+    let parsedData;
+    try {
+      dataBytes = readFileSync(resolvedDataFile);
+      parsedData = JSON.parse(dataBytes.toString('utf8'));
+    } catch (err) {
+      throw new Error(`Invalid JSON in data file (${resolvedDataFile}): ${err.message}`);
+    }
+    if (!parsedData || typeof parsedData !== 'object' || !parsedData.metrics || Object.keys(parsedData.metrics).length === 0) {
+      throw new Error(`Data file contains no metrics: ${resolvedDataFile}`);
+    }
   }
 
   const parentDir = path.dirname(resolvedOutDir);
@@ -527,7 +537,7 @@ export function buildSite({ buildDir, outDir, dataFile = null }) {
     writeFileSync(path.join(stageDir, 'sw.js'), swOutput);
 
     // Copy data/data.json AFTER hashing so data updates never churn the shell cache version.
-    writeFileSync(path.join(stageDir, 'data', 'data.json'), readFileSync(resolvedDataFile));
+    writeFileSync(path.join(stageDir, 'data', 'data.json'), dataBytes);
 
     // Record builder ownership marker + manifest so repeat builds know every file they created (S6).
     const publishedFiles = listFilesRecursive(stageDir);
@@ -543,6 +553,7 @@ export function buildSite({ buildDir, outDir, dataFile = null }) {
     return {
       outDir: resolvedOutDir,
       version,
+      emptyData,
       shell: shellList,
       files: listFilesRecursive(resolvedOutDir),
     };

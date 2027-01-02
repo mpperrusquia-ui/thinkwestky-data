@@ -2636,3 +2636,45 @@ test('H1: one missing county or district isolates only that entity across all 6 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('H2: first-time build works without data.json via --allow-empty-data while default build still fails on missing data', () => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), 'twky-h2-'));
+  try {
+    const newBuild = path.join(tmp, 'new-build');
+    mkdirSync(newBuild, { recursive: true });
+    const sampleCfg = JSON.parse(readFileSync(path.join(ROOT, 'builds', 'sample', 'config.json'), 'utf8'));
+    writeFileSync(path.join(newBuild, 'config.json'), JSON.stringify({ ...sampleCfg, id: 'fresh-start' }, null, 2));
+
+    const defaultOut = path.join(tmp, 'out-default');
+    // Existing-build safety: default buildSite MUST still fail when data.json is missing.
+    assert.throws(() => buildSite({ buildDir: newBuild, outDir: defaultOut }), /Data file not found/);
+    assert.equal(existsSync(defaultOut), false, 'Failed default build must not create outDir');
+
+    // First-time setup: buildSite with allowEmptyData succeeds without hand-writing data.json.
+    const firstOut = path.join(tmp, 'out-first');
+    const res = buildSite({ buildDir: newBuild, outDir: firstOut, allowEmptyData: true });
+    assert.equal(res.emptyData, true);
+    assert.equal(existsSync(path.join(firstOut, 'index.html')), true);
+    assert.equal(existsSync(path.join(firstOut, 'embed', 'v1', 'embed.js')), true);
+    assert.equal(existsSync(path.join(firstOut, 'sw.js')), true);
+    const outData = JSON.parse(readFileSync(path.join(firstOut, 'data', 'data.json'), 'utf8'));
+    assert.deepEqual(outData.metrics, {});
+    assert.equal(existsSync(path.join(newBuild, 'data', 'data.json')), false, 'Must not hand-create data.json in build dir');
+
+    // CLI --allow-empty-data works from outside the repo, while default CLI fails without data.json.
+    const cliOut = path.join(tmp, 'out-cli');
+    const cliFail = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'build-site.js'), '--build', newBuild, '--out', cliOut], { encoding: 'utf8' });
+    assert.notEqual(cliFail.status, 0);
+    assert.match(cliFail.stderr, /Data file not found/);
+    const cliOk = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'build-site.js'), '--build', newBuild, '--out', cliOut, '--allow-empty-data'], { encoding: 'utf8' });
+    assert.equal(cliOk.status, 0, `CLI --allow-empty-data failed: ${cliOk.stderr}`);
+    assert.equal(existsSync(path.join(cliOut, 'index.html')), true);
+
+    // If data.json DOES exist on disk but is corrupt JSON, even allowEmptyData must fail!
+    mkdirSync(path.join(newBuild, 'data'), { recursive: true });
+    writeFileSync(path.join(newBuild, 'data', 'data.json'), '{not valid json');
+    assert.throws(() => buildSite({ buildDir: newBuild, outDir: path.join(tmp, 'out-corrupt'), allowEmptyData: true }), /Invalid JSON/);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
