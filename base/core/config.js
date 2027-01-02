@@ -21,7 +21,7 @@ export const DEFAULT_THEME = {
 
 export const DEFAULT_VALIDATION = {
   unemployment_rate_max: 30,
-  population_min: 50,
+  population_min: 20,
   population_max: 50_000_000,
   median_age_min: 15,
   median_age_max: 75,

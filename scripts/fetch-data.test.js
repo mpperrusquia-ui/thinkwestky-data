@@ -2678,3 +2678,33 @@ test('H2: first-time build works without data.json via --allow-empty-data while 
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('H3: default population_min accepts Loving County, TX (46) while still rejecting absurd values', () => {
+  const loving = {
+    'loving.population': {
+      value: 46,
+      unit: 'persons',
+      period: '2020-2024',
+      period_type: 'year_range',
+      source: 'U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024',
+      source_url: 'https://www.census.gov/programs-surveys/acs',
+      stale: false,
+      dataset: 'census',
+    },
+    'loving.popest.2025': {
+      value: 46,
+      unit: 'persons',
+      period: '2025',
+      period_type: 'year',
+      source: 'U.S. Census Bureau, Population Estimates Program (Vintage 2025)',
+      source_url: 'https://www.census.gov/programs-surveys/popest.html',
+      stale: false,
+      dataset: 'popest',
+      release_year: 2025,
+    },
+  };
+  assert.deepEqual(sanityCheck(loving, {}, { countyKeys: ['loving'] }), []);
+  const tooSmall = structuredClone(loving);
+  tooSmall['loving.population'].value = 5;
+  assert.ok(sanityCheck(tooSmall, {}, { countyKeys: ['loving'] }).some((p) => /population 5 outside/.test(p)));
+});

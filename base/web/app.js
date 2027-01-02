@@ -732,6 +732,23 @@
     }
     applyEmbedSection();
     scheduleHeightReport();
+    scrollToInitialHash();
+  }
+
+  let didInitialHashScroll = false;
+  function scrollToInitialHash() {
+    if (IS_EMBED || didInitialHashScroll || !hasLoaded || !location.hash || location.hash.length < 2) return;
+    let id = '';
+    try {
+      id = decodeURIComponent(location.hash.slice(1));
+    } catch {
+      return;
+    }
+    const target = id ? document.getElementById(id) : null;
+    if (target && !target.hidden) {
+      didInitialHashScroll = true;
+      target.scrollIntoView({ behavior: 'auto', block: 'start' });
+    }
   }
 
   function applyEmbedSection() {

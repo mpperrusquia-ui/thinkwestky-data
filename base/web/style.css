@@ -154,13 +154,6 @@ th:first-child, td:first-child { padding-left: 0; }
 thead th.num { white-space: normal; }
 #t-history.cols-4 .num { width: 20%; }
 .table-industry caption { overflow-wrap: anywhere; }
-@media (max-width: 479px) {
-  .table-industry { font-size: .82rem; }
-  .table-industry th, .table-industry td { padding: 8px 4px; }
-  .table-industry th:first-child, .table-industry td:first-child { padding-left: 0; }
-  .table-industry tbody th { overflow-wrap: break-word; }
-  .table-industry td.num { white-space: normal; }
-}
 .num .stale-tag { display: block; width: max-content; margin: 3px 0 0 auto; }
 tbody tr:last-child th, tbody tr:last-child td { border-bottom: 0; }
 
@@ -181,6 +174,19 @@ tbody tr:last-child th, tbody tr:last-child td { border-bottom: 0; }
   display: inline-block; padding: 1px 6px; border-radius: 4px;
   background: var(--stale-bg); color: var(--stale-ink); border: 1px solid #e6c65a;
   font: 600 .72rem/1.4 var(--font-body); white-space: nowrap;
+}
+@media (max-width: 479px) {
+  table { font-size: .78rem; }
+  th, td { padding: 6px 3px; }
+  th:first-child, td:first-child { padding-left: 0; }
+  th:last-child, td:last-child { padding-right: 0; }
+  thead th { font-size: .7rem; overflow-wrap: break-word; }
+  tbody th { overflow-wrap: break-word; }
+  td.num { white-space: normal; }
+  .num .stale-tag {
+    width: auto; max-width: 100%; white-space: normal; text-align: center;
+    font-size: .6rem; line-height: 1.15; padding: 1px 3px;
+  }
 }
 
 /* ------------------------------------------------------------ chart */

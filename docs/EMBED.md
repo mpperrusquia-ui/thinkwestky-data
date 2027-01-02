@@ -121,14 +121,14 @@ wide page, or `height="1640"` to avoid scrolling on narrow phones):
 
 | `src` path | Typical height on desktop (1,280 px) | Typical height on phone (360 px) | Suggested `height` |
 |---|---|---|---|
-| `embed/v1/` (all sections) | ~6,225 px | ~8,125 px | `1200` *(scrollable)* or `6300` |
-| `embed/v1/?section=workforce` | ~970 px | ~1,605 px | `1000` *(or `1640` on narrow columns)* |
+| `embed/v1/` (all sections) | ~7,065 px | ~9,070 px | `1200` *(scrollable)* or `7150` |
+| `embed/v1/?section=workforce` | ~975 px | ~1,610 px | `1000` *(or `1650` on narrow columns)* |
 | `embed/v1/?section=history` | ~1,525 px | ~1,640 px | `1560` *(or `1680` on narrow columns)* |
-| `embed/v1/?section=jobs` | ~1,390 px | ~2,250 px | `1420` *(or `2280` on narrow columns)* |
-| `embed/v1/?section=commuting` | ~1,500 px | ~2,170 px | `1530` *(or `2200` on narrow columns)* |
-| `embed/v1/?section=population` | ~1,200 px | ~1,760 px | `1230` *(or `1790` on narrow columns)* |
-| `embed/v1/?section=demographics` | ~995 px | ~1,620 px | `1020` *(or `1650` on narrow columns)* |
-| `embed/v1/?section=schools` | ~900 px | ~1,375 px | `930` *(or `1410` on narrow columns)* |
+| `embed/v1/?section=jobs` | ~1,980 px | ~2,875 px | `2020` *(or `2920` on narrow columns)* |
+| `embed/v1/?section=commuting` | ~1,555 px | ~2,270 px | `1600` *(or `2320` on narrow columns)* |
+| `embed/v1/?section=population` | ~1,220 px | ~1,775 px | `1260` *(or `1820` on narrow columns)* |
+| `embed/v1/?section=demographics` | ~1,180 px | ~1,825 px | `1220` *(or `1860` on narrow columns)* |
+| `embed/v1/?section=schools` | ~900 px | ~1,380 px | `940` *(or `1420` on narrow columns)* |
 
 Set `title` to a clear description of the data (for example,
 `"Fulton & Hickman County Data — Workforce"`). Because this fallback does not

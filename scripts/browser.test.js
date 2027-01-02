@@ -2530,3 +2530,94 @@ test('G5: visitor notes use plain words and explain why job totals differ, and D
     },
   );
 });
+
+test('H3: direct #jobs hash scrolls to #jobs after load, and 320px tables with Not updated tags and 3 counties do not scroll sideways', async () => {
+  const { qcew, lodes, popest } = await buildRecorded3cMetrics();
+  const baseData = JSON.parse(FIXTURE_DATA);
+  const staleAll = structuredClone({ ...baseData, metrics: { ...baseData.metrics, ...qcew, ...lodes, ...popest } });
+  for (const m of Object.values(staleAll.metrics)) m.stale = true;
+
+  // 1. Direct #jobs URL + 320px all-stale EDP tables
+  await withTestBrowser(
+    makeStaticHandler({ getData: () => ({ body: JSON.stringify(staleAll) }) }),
+    async ({ baseUrl, evalPage, navigate, setViewport, exceptions, consoleErrors }) => {
+      await setViewport(1280, 720, false);
+      await navigate(`${baseUrl}/#jobs`, 1000);
+      const hashPos = await evalPage(`(() => {
+        const el = document.getElementById('jobs');
+        const r = el.getBoundingClientRect();
+        return { scrollY: Math.round(window.scrollY), top: Math.round(r.top), hidden: el.hidden };
+      })()`);
+      assert.equal(hashPos.hidden, false);
+      assert.ok(hashPos.scrollY > 400, `Direct #jobs link stayed near top (scrollY=${hashPos.scrollY})`);
+      assert.ok(hashPos.top >= 0 && hashPos.top <= 160, `#jobs not scrolled into view (top=${hashPos.top})`);
+
+      await setViewport(320, 812, true);
+      await navigate(`${baseUrl}/`, 900);
+      const staleCheck = await evalPage(`(() => {
+        const issues = [...document.querySelectorAll('.table-scroll')].map((s) => ({
+          id: s.querySelector('table')?.id,
+          scrollW: Math.ceil(s.scrollWidth),
+          clientW: Math.ceil(s.clientWidth),
+        })).filter((x) => x.scrollW > x.clientW + 1);
+        return { pageScrollW: document.documentElement.scrollWidth, innerW: window.innerWidth, issues };
+      })()`);
+      assert.ok(staleCheck.pageScrollW <= staleCheck.innerW + 1, `320px stale page overflow: ${staleCheck.pageScrollW} > ${staleCheck.innerW}`);
+      assert.deepEqual(staleCheck.issues, [], `320px stale tables scrolled sideways: ${JSON.stringify(staleCheck.issues)}`);
+      assert.deepEqual(exceptions, []);
+      assert.deepEqual(consoleErrors, []);
+    },
+  );
+
+  // 2. 3-county build at 320px: totals tables (workforce, jobs, commuting, population, demographics) do not scroll sideways
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'twky-h3-3co-'));
+  try {
+    const bDir = path.join(tmp, 'build');
+    fs.mkdirSync(path.join(bDir, 'data'), { recursive: true });
+    const sampleCfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'builds/sample/config.json'), 'utf8'));
+    const counties3 = [
+      { key: 'fulton', name: 'Fulton County', short_name: 'Fulton Co.', state: 'KY', fips: '21075' },
+      { key: 'hickman', name: 'Hickman County', short_name: 'Hickman Co.', state: 'KY', fips: '21105' },
+      { key: 'graves', name: 'Graves County', short_name: 'Graves Co.', state: 'KY', fips: '21083' },
+    ];
+    const m3 = { ...baseData.metrics, ...qcew, ...lodes, ...popest };
+    for (const [k, m] of Object.entries({ ...baseData.metrics, ...qcew, ...lodes, ...popest })) {
+      if (k.startsWith('hickman.')) m3[k.replace(/^hickman\./, 'graves.')] = structuredClone(m);
+    }
+    const data3 = { generated: '2026-12-30T14:00:00Z', last_checked: '2026-12-30T14:00:00Z', metrics: m3 };
+    fs.writeFileSync(path.join(bDir, 'config.json'), JSON.stringify({
+      ...sampleCfg,
+      id: 'h3-3co',
+      counties: counties3,
+      comparisons: [],
+      school_districts: [],
+      sources: { bls_laus: true, bls_qcew: true, census_lodes: true, census_popest: true, census_acs: true, ccd_schools: false },
+      sections: ['workforce', 'jobs', 'commuting', 'population', 'demographics'],
+    }, null, 2));
+    fs.writeFileSync(path.join(bDir, 'data/data.json'), JSON.stringify(data3, null, 2));
+    const outDir = path.join(tmp, '_site');
+    buildSite({ buildDir: bDir, outDir });
+
+    await withTestBrowser(
+      makeStaticHandler({ siteDir: outDir, getData: () => ({ body: JSON.stringify(data3) }) }),
+      async ({ baseUrl, evalPage, navigate, setViewport, exceptions, consoleErrors }) => {
+        await setViewport(320, 812, true);
+        await navigate(`${baseUrl}/`, 900);
+        const c3 = await evalPage(`(() => {
+          const issues = [...document.querySelectorAll('.table-scroll')].map((s) => ({
+            id: s.querySelector('table')?.id,
+            scrollW: Math.ceil(s.scrollWidth),
+            clientW: Math.ceil(s.clientWidth),
+          })).filter((x) => x.scrollW > x.clientW + 1);
+          return { pageScrollW: document.documentElement.scrollWidth, innerW: window.innerWidth, issues };
+        })()`);
+        assert.ok(c3.pageScrollW <= c3.innerW + 1, `3-county 320px page overflow: ${c3.pageScrollW} > ${c3.innerW}`);
+        assert.deepEqual(c3.issues, [], `3-county 320px tables scrolled sideways: ${JSON.stringify(c3.issues)}`);
+        assert.deepEqual(exceptions, []);
+        assert.deepEqual(consoleErrors, []);
+      },
+    );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

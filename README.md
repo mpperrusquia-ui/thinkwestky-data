@@ -137,6 +137,8 @@ If a legitimate real-world jump trips a previous-value comparison check, add a d
 
 An override skips **only** the previous-value comparison check for that exact `metric`, `period`, and `value` before `expires` (YYYY-MM-DD). It never bypasses range, consistency, or older-period checks.
 
+**Correcting a county FIPS code:** If you fix a mistyped 5-digit `fips` code in `config.json` while keeping the same county `key`, the old and new county's figures will differ sharply. On the next refresh, the previous-value check will safely hold those sources as stale and open an alert issue rather than silently swapping counties. To complete the correction, either add dated entries in `validation-overrides.json` for the expected new figures, or change the county's `key` (or start a fresh `data.json` for that build) so the corrected county is treated as new.
+
 ### When the refresh fails
 
 You'll see an open issue titled **Data refresh failed** in the repo's Issues
