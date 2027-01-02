@@ -2815,3 +2815,125 @@ test('3D layouts & isolation: 1, 3, and 20 counties + 29 districts never overflo
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('J1: 360-430px keeps live table text (14.4px) and tag (11.5px) sizes, tags stay >= 11px everywhere, and 320px has no sideways scroll for 1, 2, and 3 counties with Not updated tags', async () => {
+  const { qcew, lodes, popest } = await buildRecorded3cMetrics();
+  const baseData = JSON.parse(FIXTURE_DATA);
+  const fullEdp = { ...baseData, metrics: { ...baseData.metrics, ...qcew, ...lodes, ...popest } };
+  const staleEdp = structuredClone(fullEdp);
+  for (const m of Object.values(staleEdp.metrics)) m.stale = true;
+
+  // 1. Two-county EDP page at 360, 375, 390, 412, 430px (live 741d3da sizes) and 320px (no sideways scroll, tags >= 11px)
+  await withTestBrowser(
+    makeStaticHandler({ getData: () => ({ body: JSON.stringify(staleEdp) }) }),
+    async ({ baseUrl, evalPage, navigate, setViewport, exceptions, consoleErrors }) => {
+      for (const w of [360, 375, 390, 412, 430]) {
+        await setViewport(w, 812, true);
+        await navigate(`${baseUrl}/`, 800);
+        const sizes = await evalPage(`(() => {
+          const td = document.querySelector('#t-workforce td.num');
+          const tag = document.querySelector('#t-workforce td.num .stale-tag');
+          const allTags = [...document.querySelectorAll('.stale-tag')].map((el) => parseFloat(getComputedStyle(el).fontSize));
+          return {
+            tdFont: td ? parseFloat(getComputedStyle(td).fontSize) : 0,
+            tagFont: tag ? parseFloat(getComputedStyle(tag).fontSize) : 0,
+            minTagFont: allTags.length ? Math.min(...allTags) : 0,
+            pageScrollW: document.documentElement.scrollWidth,
+            innerW: window.innerWidth,
+          };
+        })()`);
+        assert.ok(Math.abs(sizes.tdFont - 14.4) < 0.05, `${w}px: expected table text 14.4px (live 741d3da), got ${sizes.tdFont}px`);
+        assert.ok(Math.abs(sizes.tagFont - 11.52) < 0.05, `${w}px: expected table stale-tag 11.52px (live 741d3da), got ${sizes.tagFont}px`);
+        assert.ok(sizes.minTagFont >= 11, `${w}px: stale-tag shrunk below 11px (${sizes.minTagFont}px)`);
+        assert.ok(sizes.pageScrollW <= sizes.innerW + 1, `${w}px: page overflowed (${sizes.pageScrollW} > ${sizes.innerW})`);
+      }
+
+      // 320px two-county all-stale: zero sideways scroll and all tags >= 11px
+      await setViewport(320, 812, true);
+      await navigate(`${baseUrl}/`, 800);
+      const s320 = await evalPage(`(() => {
+        const allTags = [...document.querySelectorAll('.stale-tag')].map((el) => parseFloat(getComputedStyle(el).fontSize));
+        const issues = [...document.querySelectorAll('.table-scroll')].map((s) => ({
+          id: s.querySelector('table')?.id,
+          scrollW: Math.ceil(s.scrollWidth),
+          clientW: Math.ceil(s.clientWidth),
+        })).filter((x) => x.scrollW > x.clientW + 1);
+        return {
+          minTagFont: allTags.length ? Math.min(...allTags) : 0,
+          pageScrollW: document.documentElement.scrollWidth,
+          innerW: window.innerWidth,
+          issues,
+        };
+      })()`);
+      assert.ok(s320.minTagFont >= 11, `320px 2-county: stale-tag below 11px (${s320.minTagFont}px)`);
+      assert.ok(s320.pageScrollW <= s320.innerW + 1, `320px 2-county page overflow: ${s320.pageScrollW} > ${s320.innerW}`);
+      assert.deepEqual(s320.issues, [], `320px 2-county stale tables scrolled sideways: ${JSON.stringify(s320.issues)}`);
+      assert.deepEqual(exceptions, []);
+      assert.deepEqual(consoleErrors, []);
+    },
+  );
+
+  // 2. 1-county and 3-county builds at 320px with all-stale "Not updated" tags
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'twky-j1-'));
+  try {
+    const sampleCfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'builds/sample/config.json'), 'utf8'));
+    const allCounties = [
+      { key: 'fulton', name: 'Fulton County', short_name: 'Fulton Co.', state: 'KY', fips: '21075' },
+      { key: 'hickman', name: 'Hickman County', short_name: 'Hickman Co.', state: 'KY', fips: '21105' },
+      { key: 'graves', name: 'Graves County', short_name: 'Graves Co.', state: 'KY', fips: '21083' },
+    ];
+    for (const count of [1, 3]) {
+      const bDir = path.join(tmp, `build-${count}`);
+      fs.mkdirSync(path.join(bDir, 'data'), { recursive: true });
+      const counties = allCounties.slice(0, count);
+      const metrics = {};
+      for (const [k, m] of Object.entries(staleEdp.metrics)) {
+        if (k.startsWith('fulton.')) metrics[k] = structuredClone(m);
+        if (count >= 2 && k.startsWith('hickman.')) metrics[k] = structuredClone(m);
+        if (count >= 3 && k.startsWith('hickman.')) metrics[k.replace(/^hickman\./, 'graves.')] = structuredClone(m);
+      }
+      const doc = { generated: '2026-12-30T14:00:00Z', last_checked: '2026-12-30T14:00:00Z', metrics };
+      fs.writeFileSync(path.join(bDir, 'config.json'), JSON.stringify({
+        ...sampleCfg,
+        id: `j1-${count}co`,
+        counties,
+        comparisons: [],
+        school_districts: [],
+        sources: { bls_laus: true, bls_qcew: true, census_lodes: true, census_popest: true, census_acs: true, ccd_schools: false },
+        sections: ['workforce', 'jobs', 'commuting', 'population', 'demographics'],
+      }, null, 2));
+      fs.writeFileSync(path.join(bDir, 'data/data.json'), JSON.stringify(doc, null, 2));
+      const outDir = path.join(tmp, `site-${count}`);
+      buildSite({ buildDir: bDir, outDir });
+
+      await withTestBrowser(
+        makeStaticHandler({ siteDir: outDir, getData: () => ({ body: JSON.stringify(doc) }) }),
+        async ({ baseUrl, evalPage, navigate, setViewport, exceptions, consoleErrors }) => {
+          await setViewport(320, 812, true);
+          await navigate(`${baseUrl}/`, 800);
+          const snap = await evalPage(`(() => {
+            const allTags = [...document.querySelectorAll('.stale-tag')].map((el) => parseFloat(getComputedStyle(el).fontSize));
+            const issues = [...document.querySelectorAll('.table-scroll')].map((s) => ({
+              id: s.querySelector('table')?.id,
+              scrollW: Math.ceil(s.scrollWidth),
+              clientW: Math.ceil(s.clientWidth),
+            })).filter((x) => x.scrollW > x.clientW + 1);
+            return {
+              minTagFont: allTags.length ? Math.min(...allTags) : 0,
+              pageScrollW: document.documentElement.scrollWidth,
+              innerW: window.innerWidth,
+              issues,
+            };
+          })()`);
+          assert.ok(snap.minTagFont >= 11, `320px ${count}-county: stale-tag below 11px (${snap.minTagFont}px)`);
+          assert.ok(snap.pageScrollW <= snap.innerW + 1, `320px ${count}-county page overflow: ${snap.pageScrollW} > ${snap.innerW}`);
+          assert.deepEqual(snap.issues, [], `320px ${count}-county stale tables scrolled sideways: ${JSON.stringify(snap.issues)}`);
+          assert.deepEqual(exceptions, []);
+          assert.deepEqual(consoleErrors, []);
+        },
+      );
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
