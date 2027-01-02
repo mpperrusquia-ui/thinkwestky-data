@@ -2,6 +2,7 @@
 // CLI entry point for building a static site into _site/ (or --out <dir>).
 // Defaults to builds/fulton-hickman -> _site.
 
+import { realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildSite } from '../base/core/build.js';
@@ -15,7 +16,7 @@ function arg(argv, flag) {
   return i !== -1 && argv[i + 1] ? path.resolve(argv[i + 1]) : null;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   try {
     const argv = process.argv.slice(2);
     const buildDir = arg(argv, '--build') || (process.env.BUILD_DIR ? path.resolve(process.env.BUILD_DIR) : DEFAULT_BUILD_DIR);
