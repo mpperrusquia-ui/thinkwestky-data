@@ -23,14 +23,31 @@ export function readBaseVersion(rootDir = REPO_ROOT) {
   return hash;
 }
 
-export function resolveBaseDir({ rootDir = REPO_ROOT, env = process.env, autoFetch = true } = {}) {
+export function resolveBaseDir({ rootDir = REPO_ROOT, env = process.env, autoFetch = true, warn = (msg) => console.warn(msg) } = {}) {
   const expectedHash = readBaseVersion(rootDir);
   if (env.BASE_DIR) {
     const local = path.resolve(env.BASE_DIR);
     if (!existsSync(path.join(local, 'base', 'core', 'config.js'))) {
       throw new Error(`BASE_DIR does not look like a base repository: ${local}`);
     }
-    return { baseDir: local, expectedHash, source: 'BASE_DIR' };
+    let actualHash = null;
+    try {
+      actualHash = execFileSync('git', ['-C', local, 'rev-parse', 'HEAD'], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }).trim();
+    } catch {
+      actualHash = null;
+    }
+    const versionMismatch = actualHash !== expectedHash;
+    if (versionMismatch) {
+      warn(
+        actualHash
+          ? `Warning: BASE_DIR (${local}) is at ${actualHash.slice(0, 7)}, which does not match BASE_VERSION (${expectedHash.slice(0, 7)}).`
+          : `Warning: BASE_DIR (${local}) has no readable git commit; cannot verify BASE_VERSION (${expectedHash.slice(0, 7)}).`,
+      );
+    }
+    return { baseDir: local, expectedHash, actualHash, versionMismatch, source: 'BASE_DIR' };
   }
 
   const cached = path.join(rootDir, '.base');

@@ -2937,3 +2937,43 @@ test('J1: 360-430px keeps live table text (14.4px) and tag (11.5px) sizes, tags 
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('J5: builds with no contact section never tell visitors to "contact us", while builds with a contact section keep it', async () => {
+  const emptyDoc = JSON.stringify({ generated: '2026-12-30T12:00:00Z', metrics: {} });
+
+  // 1. Plain sample build (no contact section) with empty/missing data
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'twky-j5-nocontact-'));
+  try {
+    const outDir = path.join(tmp, '_site');
+    buildSite({ buildDir: SAMPLE_BUILD_DIR, outDir, allowEmptyData: true });
+    await withTestBrowser(
+      makeStaticHandler({ siteDir: outDir, getData: () => ({ body: emptyDoc }) }),
+      async ({ baseUrl, evalPage, navigate, exceptions, consoleErrors }) => {
+        await navigate(`${baseUrl}/`, 800);
+        const text = await evalPage(`document.body.innerText`);
+        assert.match(text, /These figures are not available yet\. Check back after the next monthly update\./);
+        assert.doesNotMatch(text, /contact us/i, `Build with no contact section must not say "contact us": ${text}`);
+        assert.deepEqual(exceptions, []);
+        assert.deepEqual(consoleErrors, []);
+      },
+    );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+
+  // 2. EDP build (has #contact section) with empty data keeps "contact us" on main page, omits it in embed (no contact in embed)
+  await withTestBrowser(
+    makeStaticHandler({ getData: () => ({ body: emptyDoc }) }),
+    async ({ baseUrl, evalPage, navigate, exceptions, consoleErrors }) => {
+      await navigate(`${baseUrl}/`, 800);
+      const mainText = await evalPage(`document.body.innerText`);
+      assert.match(mainText, /contact us for current numbers/i, 'EDP main page with contact section should keep contact wording');
+
+      await navigate(`${baseUrl}/embed/v1/`, 800);
+      const embedText = await evalPage(`document.body.innerText`);
+      assert.doesNotMatch(embedText, /contact us/i, 'EDP embed (contact off) must not say "contact us"');
+      assert.deepEqual(exceptions, []);
+      assert.deepEqual(consoleErrors, []);
+    },
+  );
+});

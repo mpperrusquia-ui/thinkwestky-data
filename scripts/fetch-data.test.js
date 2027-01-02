@@ -2756,8 +2756,10 @@ test('J2: starter/ template copies into an empty folder, has no base code or bra
     writeFileSync(path.join(proj, 'BASE_VERSION'), `${headHash}\n`);
 
     const env = { ...process.env, BASE_DIR: ROOT };
+    delete env.NODE_TEST_CONTEXT;
     const t1 = spawnSync('npm', ['test'], { cwd: proj, env, encoding: 'utf8' });
     assert.equal(t1.status, 0, `Starter npm test failed as-is:\n${t1.stdout}\n${t1.stderr}`);
+    assert.match(t1.stdout, /pass 4\b/, `Expected starter npm test to run all 4 tests:\n${t1.stdout}`);
 
     // Change config to a 1-county build in a completely different state (no Kentucky or Illinois)
     const oneCountyCfg = {
@@ -2788,6 +2790,7 @@ test('J2: starter/ template copies into an empty folder, has no base code or bra
 
     const t2 = spawnSync('npm', ['test'], { cwd: proj, env, encoding: 'utf8' });
     assert.equal(t2.status, 0, `Starter npm test failed for custom 1-county build:\n${t2.stdout}\n${t2.stderr}`);
+    assert.match(t2.stdout, /pass 4\b/, `Expected starter npm test to run all 4 tests:\n${t2.stdout}`);
 
     const b1 = spawnSync('npm', ['run', 'build:preview'], { cwd: proj, env, encoding: 'utf8' });
     assert.equal(b1.status, 0, `Starter build:preview failed:\n${b1.stdout}\n${b1.stderr}`);
@@ -3042,5 +3045,57 @@ test('J4: QCEW picks newest quarter any county has (even when first county lacks
   } finally {
     globalThis.fetch = origFetch;
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('J5: run-base.mjs warns clearly when BASE_DIR commit does not match BASE_VERSION, and stays quiet when it matches', async () => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), 'twky-j5-basedir-'));
+  try {
+    const proj = path.join(tmp, 'site');
+    mkdirSync(proj, { recursive: true });
+    cpSync(path.join(ROOT, 'starter'), proj, { recursive: true });
+
+    const headHash = execFileSync('git', ['-C', ROOT, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    const prevHash = execFileSync('git', ['-C', ROOT, 'rev-parse', 'HEAD~1'], { encoding: 'utf8' }).trim();
+    assert.notEqual(headHash, prevHash);
+
+    const childEnv = (baseDir) => {
+      const e = { ...process.env, BASE_DIR: baseDir };
+      delete e.NODE_TEST_CONTEXT;
+      return e;
+    };
+
+    // 1. Mismatched BASE_VERSION vs BASE_DIR -> must print a clear warning in both npm test and build:preview
+    writeFileSync(path.join(proj, 'BASE_VERSION'), `${prevHash}\n`);
+    const mismatchRun = spawnSync('npm', ['test'], { cwd: proj, env: childEnv(ROOT), encoding: 'utf8' });
+    assert.equal(mismatchRun.status, 0, `npm test should still run: ${mismatchRun.stderr}`);
+    assert.match(mismatchRun.stdout, /pass 4\b/, `Expected 4 starter tests to run:\n${mismatchRun.stdout}`);
+    const mismatchOut = `${mismatchRun.stdout}\n${mismatchRun.stderr}`;
+    assert.match(mismatchOut, /Warning:.*BASE_DIR.*does not match BASE_VERSION/i, `Expected BASE_DIR mismatch warning, got: ${JSON.stringify(mismatchOut)}`);
+    assert.ok(mismatchOut.includes(headHash.slice(0, 7)), `Warning should include actual hash ${headHash.slice(0, 7)}`);
+    assert.ok(mismatchOut.includes(prevHash.slice(0, 7)), `Warning should include expected hash ${prevHash.slice(0, 7)}`);
+
+    const mismatchBuild = spawnSync('npm', ['run', 'build:preview'], { cwd: proj, env: childEnv(ROOT), encoding: 'utf8' });
+    assert.equal(mismatchBuild.status, 0, `build:preview should still run: ${mismatchBuild.stderr}`);
+    assert.match(mismatchBuild.stderr, /Warning:.*BASE_DIR.*does not match BASE_VERSION/i, `Expected BASE_DIR mismatch warning on build stderr, got: ${JSON.stringify(mismatchBuild.stderr)}`);
+
+    // 2. Matching BASE_VERSION vs BASE_DIR -> no mismatch warning
+    writeFileSync(path.join(proj, 'BASE_VERSION'), `${headHash}\n`);
+    const matchRun = spawnSync('npm', ['test'], { cwd: proj, env: childEnv(ROOT), encoding: 'utf8' });
+    assert.equal(matchRun.status, 0, `npm test failed on matching BASE_DIR: ${matchRun.stderr}`);
+    assert.match(matchRun.stdout, /pass 4\b/, `Expected 4 starter tests to run:\n${matchRun.stdout}`);
+    assert.doesNotMatch(`${matchRun.stdout}\n${matchRun.stderr}`, /does not match BASE_VERSION/i, `Unexpected mismatch warning when BASE_DIR matches`);
+
+    // 3. Non-git BASE_DIR -> prints warning that commit cannot be verified
+    const nonGitBase = path.join(tmp, 'exported-base');
+    mkdirSync(path.join(nonGitBase, 'base', 'core'), { recursive: true });
+    cpSync(path.join(ROOT, 'base'), path.join(nonGitBase, 'base'), { recursive: true });
+    cpSync(path.join(ROOT, 'scripts'), path.join(nonGitBase, 'scripts'), { recursive: true });
+    const nonGitRun = spawnSync('npm', ['test'], { cwd: proj, env: childEnv(nonGitBase), encoding: 'utf8' });
+    assert.equal(nonGitRun.status, 0, `npm test failed on non-git BASE_DIR: ${nonGitRun.stderr}`);
+    assert.match(nonGitRun.stdout, /pass 4\b/, `Expected 4 starter tests to run:\n${nonGitRun.stdout}`);
+    assert.match(`${nonGitRun.stdout}\n${nonGitRun.stderr}`, /Warning:.*BASE_DIR.*BASE_VERSION/i, `Expected warning for non-git BASE_DIR`);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
   }
 });

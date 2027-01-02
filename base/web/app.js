@@ -184,7 +184,11 @@
     };
   }
 
-  const empty = '<p class="na">These figures are not available yet. Check back after the next monthly update, or contact us for current numbers.</p>';
+  function emptyMessage() {
+    return document.getElementById('contact')
+      ? '<p class="na">These figures are not available yet. Check back after the next monthly update, or contact us for current numbers.</p>'
+      : '<p class="na">These figures are not available yet. Check back after the next monthly update.</p>';
+  }
 
   function buildSeries() {
     const colors = cfg.chart_colors?.length ? cfg.chart_colors : DEFAULT_COLORS;
@@ -223,7 +227,7 @@
         ${pMetric?.period ? `<p class="card-period">${esc(fmtPeriod(pMetric.period, inferPeriodType(pMetric)))}${pMetric.note === 'preliminary' ? ', preliminary' : ''}</p>` : ''}
       </div>`;
     }).join('');
-    if (!cards) return empty;
+    if (!cards) return emptyMessage();
     const wfMetrics = counties.map((c) => M(`${c.key}.labor_force`) || M(`${c.key}.unemployment_rate`) || null);
     const distinctWfPeriods = new Set(wfMetrics.map((m) => m?.period).filter(Boolean));
     const countyHeaders = distinctWfPeriods.size > 1
@@ -254,7 +258,7 @@
   function renderHistory() {
     const series = buildSeries();
     const years = historyYears(series);
-    if (!years.length) return empty;
+    if (!years.length) return emptyMessage();
     const get = (s, y) => M(`${s}.unemployment_rate_annual.${y}`);
     const rows = years.map((y) => ({ label: y, cells: series.map((s) => get(s.key, y)) }));
     const csv = years.flatMap((y) => series.map((s) => ({ geo: s.csvName, measure: 'Unemployment rate, annual average', m: get(s.key, y) })));
@@ -501,14 +505,14 @@
       ['pct_hs_or_higher', 'High school graduate or higher (age 25+)'],
       ['pct_bachelors_or_higher', "Bachelor's degree or higher (age 25+)"],
     ], `${cfg.csv_prefix || 'county'}-demographics`);
-    if (!t.metrics.some(Boolean)) return empty;
+    if (!t.metrics.some(Boolean)) return emptyMessage();
     return `${t.html}${asOf(t.metrics, 'Five-year estimates describe the whole period, not a single year. Dollar figures are inflation-adjusted to the final year.')}`;
   }
 
   function renderSchools() {
     const districts = cfg.school_districts || [];
     const get = (d, k) => M(`schools.${d.key}.${k}`);
-    if (!districts.some((d) => get(d, 'enrollment'))) return empty;
+    if (!districts.some((d) => get(d, 'enrollment'))) return emptyMessage();
     const rows = districts.map((d) => {
       const e = get(d, 'enrollment');
       return {
