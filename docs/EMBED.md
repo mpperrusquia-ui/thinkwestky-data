@@ -89,9 +89,11 @@ inside tabs or single-page apps) are detected and mounted automatically.
 ## 2. Plain iframe snippet (for websites that block scripts)
 
 If your website platform strips `<script>` tags or your security policy blocks
-third-party scripts, paste this plain `<iframe>` instead:
+third-party scripts, paste this plain `<iframe>` instead. Keep the `<div>` around
+it: without it, some WordPress themes show the frame wider than the page's text.
 
 ```html
+<div>
 <iframe
   src="https://SITE/embed/v1/"
   title="County Data"
@@ -100,6 +102,7 @@ third-party scripts, paste this plain `<iframe>` instead:
   loading="lazy"
   style="border: 0; max-width: 100%;">
 </iframe>
+</div>
 ```
 
 To show only one section, add `?section=NAME` to the `src` address and pick a
@@ -107,6 +110,7 @@ To show only one section, add `?section=NAME` to the `src` address and pick a
 wide page, or `height="1640"` to avoid scrolling on narrow phones):
 
 ```html
+<div>
 <iframe
   src="https://SITE/embed/v1/?section=workforce"
   title="County Data — Workforce"
@@ -115,6 +119,7 @@ wide page, or `height="1640"` to avoid scrolling on narrow phones):
   loading="lazy"
   style="border: 0; max-width: 100%;">
 </iframe>
+</div>
 ```
 
 ### Suggested plain iframe heights (two-county build, all six sources enabled)
@@ -153,11 +158,18 @@ caching).
 4. Click **Preview** to verify the tables and chart appear and resize cleanly.
 5. Click **Save** or **Update**.
 
-**If WordPress removes the `<script>` tag when you save:** Some WordPress roles
-(such as Author or Editor on multisite installs) and lower-tier WordPress.com
-plans automatically strip `<script>` tags for security. Either ask a site
-Administrator to paste the recommended snippet, or use the **plain iframe
-snippet** in Section 2 instead.
+**If the data disappears after you save:** WordPress removes `<script>` tags when
+the person saving the page isn't allowed to add them. It removes `<iframe>` tags
+too, so the plain iframe snippet in Section 2 does **not** get around this.
+
+- On a standard WordPress site, an Administrator or Editor can save the snippet;
+  an Author or Contributor cannot.
+- On a multisite network, only a Super Admin can.
+- Some hosts, security plugins, and WordPress.com plans block it for everyone.
+
+Ask someone with the right access to paste and save the snippet. If someone
+without that access edits the page later, the snippet can be removed again, so
+check the page after edits.
 
 *(In the Classic Editor, switch from the **Visual** tab to the **Text** tab
 before pasting.)*
