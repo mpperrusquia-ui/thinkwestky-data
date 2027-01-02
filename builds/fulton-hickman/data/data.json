@@ -1,6 +1,6 @@
 {
   "generated": "2027-01-01T13:43:01Z",
-  "last_checked": "2027-01-01T13:43:01Z",
+  "last_checked": "2027-01-02T07:21:44Z",
   "metrics": {
     "fulton.employed": {
       "value": 2459,
@@ -139,7 +139,7 @@
       "period_type": "year_range",
       "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
       "source_url": "https://www.census.gov/programs-surveys/acs",
-      "stale": true,
+      "stale": false,
       "dataset": "census",
       "series": "B01002_001E"
     },
@@ -150,7 +150,7 @@
       "period_type": "year_range",
       "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
       "source_url": "https://www.census.gov/programs-surveys/acs",
-      "stale": true,
+      "stale": false,
       "dataset": "census",
       "series": "B25077_001E"
     },
@@ -161,7 +161,7 @@
       "period_type": "year_range",
       "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
       "source_url": "https://www.census.gov/programs-surveys/acs",
-      "stale": true,
+      "stale": false,
       "dataset": "census",
       "series": "B19013_001E"
     },
@@ -172,7 +172,7 @@
       "period_type": "year_range",
       "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
       "source_url": "https://www.census.gov/programs-surveys/acs",
-      "stale": true,
+      "stale": false,
       "dataset": "census",
       "series": "S1501_C02_015E"
     },
@@ -183,7 +183,7 @@
       "period_type": "year_range",
       "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
       "source_url": "https://www.census.gov/programs-surveys/acs",
-      "stale": true,
+      "stale": false,
       "dataset": "census",
       "series": "S1501_C02_014E"
     },
@@ -194,7 +194,7 @@
       "period_type": "year_range",
       "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
       "source_url": "https://www.census.gov/programs-surveys/acs",
-      "stale": true,
+      "stale": false,
       "dataset": "census",
       "series": "B19301_001E"
     },
@@ -304,7 +304,7 @@
       "period_type": "year_range",
       "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
       "source_url": "https://www.census.gov/programs-surveys/acs",
-      "stale": true,
+      "stale": false,
       "dataset": "census",
       "series": "B01003_001E"
     },
@@ -315,7 +315,7 @@
       "period_type": "year_range",
       "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
       "source_url": "https://www.census.gov/programs-surveys/acs",
-      "stale": true,
+      "stale": false,
       "dataset": "census",
       "series": "B17001_002E / B17001_001E"
     },
@@ -856,7 +856,7 @@
       "period_type": "year_range",
       "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
       "source_url": "https://www.census.gov/programs-surveys/acs",
-      "stale": true,
+      "stale": false,
       "dataset": "census",
       "series": "B01002_001E"
     },
@@ -867,7 +867,7 @@
       "period_type": "year_range",
       "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
       "source_url": "https://www.census.gov/programs-surveys/acs",
-      "stale": true,
+      "stale": false,
       "dataset": "census",
       "series": "B25077_001E"
     },
@@ -878,7 +878,7 @@
       "period_type": "year_range",
       "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
       "source_url": "https://www.census.gov/programs-surveys/acs",
-      "stale": true,
+      "stale": false,
       "dataset": "census",
       "series": "B19013_001E"
     },
@@ -889,7 +889,7 @@
       "period_type": "year_range",
       "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
       "source_url": "https://www.census.gov/programs-surveys/acs",
-      "stale": true,
+      "stale": false,
       "dataset": "census",
       "series": "S1501_C02_015E"
     },
@@ -900,7 +900,7 @@
       "period_type": "year_range",
       "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
       "source_url": "https://www.census.gov/programs-surveys/acs",
-      "stale": true,
+      "stale": false,
       "dataset": "census",
       "series": "S1501_C02_014E"
     },
@@ -911,7 +911,7 @@
       "period_type": "year_range",
       "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
       "source_url": "https://www.census.gov/programs-surveys/acs",
-      "stale": true,
+      "stale": false,
       "dataset": "census",
       "series": "B19301_001E"
     },
@@ -1021,7 +1021,7 @@
       "period_type": "year_range",
       "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
       "source_url": "https://www.census.gov/programs-surveys/acs",
-      "stale": true,
+      "stale": false,
       "dataset": "census",
       "series": "B01003_001E"
     },
@@ -1032,7 +1032,7 @@
       "period_type": "year_range",
       "source": "U.S. Census Bureau, American Community Survey 5-Year Estimates, 2020–2024",
       "source_url": "https://www.census.gov/programs-surveys/acs",
-      "stale": true,
+      "stale": false,
       "dataset": "census",
       "series": "B17001_002E / B17001_001E"
     },
@@ -1513,7 +1513,7 @@
       "period_type": "school_year",
       "source": "NCES Common Core of Data, via Urban Institute Education Data Portal",
       "source_url": "https://educationdata.urban.org/documentation/school-districts.html",
-      "stale": false,
+      "stale": true,
       "dataset": "schools",
       "series": "enrollment"
     },
@@ -1524,7 +1524,7 @@
       "period_type": "school_year",
       "source": "NCES Common Core of Data, via Urban Institute Education Data Portal",
       "source_url": "https://educationdata.urban.org/documentation/school-districts.html",
-      "stale": false,
+      "stale": true,
       "dataset": "schools",
       "series": "enrollment / teachers_total_fte"
     },
@@ -1535,7 +1535,7 @@
       "period_type": "school_year",
       "source": "NCES Common Core of Data, via Urban Institute Education Data Portal",
       "source_url": "https://educationdata.urban.org/documentation/school-districts.html",
-      "stale": false,
+      "stale": true,
       "dataset": "schools",
       "series": "teachers_total_fte"
     },
@@ -1546,7 +1546,7 @@
       "period_type": "school_year",
       "source": "NCES Common Core of Data, via Urban Institute Education Data Portal",
       "source_url": "https://educationdata.urban.org/documentation/school-districts.html",
-      "stale": false,
+      "stale": true,
       "dataset": "schools",
       "series": "enrollment"
     },
@@ -1557,7 +1557,7 @@
       "period_type": "school_year",
       "source": "NCES Common Core of Data, via Urban Institute Education Data Portal",
       "source_url": "https://educationdata.urban.org/documentation/school-districts.html",
-      "stale": false,
+      "stale": true,
       "dataset": "schools",
       "series": "enrollment / teachers_total_fte"
     },
@@ -1568,7 +1568,7 @@
       "period_type": "school_year",
       "source": "NCES Common Core of Data, via Urban Institute Education Data Portal",
       "source_url": "https://educationdata.urban.org/documentation/school-districts.html",
-      "stale": false,
+      "stale": true,
       "dataset": "schools",
       "series": "teachers_total_fte"
     },
@@ -1579,7 +1579,7 @@
       "period_type": "school_year",
       "source": "NCES Common Core of Data, via Urban Institute Education Data Portal",
       "source_url": "https://educationdata.urban.org/documentation/school-districts.html",
-      "stale": false,
+      "stale": true,
       "dataset": "schools",
       "series": "enrollment"
     },
@@ -1590,7 +1590,7 @@
       "period_type": "school_year",
       "source": "NCES Common Core of Data, via Urban Institute Education Data Portal",
       "source_url": "https://educationdata.urban.org/documentation/school-districts.html",
-      "stale": false,
+      "stale": true,
       "dataset": "schools",
       "series": "enrollment / teachers_total_fte"
     },
@@ -1601,7 +1601,7 @@
       "period_type": "school_year",
       "source": "NCES Common Core of Data, via Urban Institute Education Data Portal",
       "source_url": "https://educationdata.urban.org/documentation/school-districts.html",
-      "stale": false,
+      "stale": true,
       "dataset": "schools",
       "series": "teachers_total_fte"
     },
