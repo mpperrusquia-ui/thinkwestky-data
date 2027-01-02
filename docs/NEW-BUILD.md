@@ -16,171 +16,261 @@ data, and workflows. It **never copies the base code** — instead, a single fil
 - A free **GitHub account**
 - **Node.js 20 or newer** installed on your computer (for testing locally)
 - **Git** installed on your computer
-- The **5-digit county FIPS codes** for your counties (from Census.gov)
-- If you turn on **Labor force (`bls_laus`)**:
-  - Verified BLS series IDs for each county and state comparison (check with the
-    free keyless BLS v1 API below — never guess a series ID)
-  - A free **BLS API key** from <https://data.bls.gov/registrationEngine/>
-- If you turn on **Demographics (`census_acs`)**:
-  - A free **Census API key** from <https://api.census.gov/data/key_signup.html>
-    (click the activation link in the email they send before using it)
-- If you turn on **Schools (`ccd_schools`)**:
-  - Official 7-digit NCES district IDs (`leaid`) and names from the Urban
-    Institute CCD directory API for your state
-- **Jobs and wages (`bls_qcew`)**, **Commuting (`census_lodes`)**, and
-  **Population estimates (`census_popest`)** need **no API key**.
+- The **5-digit county FIPS codes** for your counties (from Census.gov — 2-digit
+  state FIPS + 3-digit county FIPS, e.g. `18043` for Floyd County, Indiana)
+- **Keyless sources** (work immediately with no sign-up or API key):
+  - **Jobs and wages (`bls_qcew`)** — BLS Quarterly Census of Employment and Wages
+  - **Commuting (`census_lodes`)** — Census LEHD LODES 8 origin-destination files
+  - **Population estimates (`census_popest`)** — Census Population Estimates Program
+  - **Schools (`ccd_schools`)** — NCES Common Core of Data via Urban Institute
+    (needs official 7-digit district `leaid` IDs from Step 3 below)
+- **Optional keyed sources** (free keys required only if you turn them on):
+  - **Labor force (`bls_laus`)**: verified BLS series IDs (Step 3) + free **BLS
+    API key** from <https://data.bls.gov/registrationEngine/>
+  - **Demographics (`census_acs`)**: free **Census API key** from
+    <https://api.census.gov/data/key_signup.html> (click the email activation
+    link before using it)
 
 ---
 
-## Step 1: Create your repository folder
+## Step 1: Copy the starter files into a new empty folder
 
-Create a new folder **beside** (not inside) any copy of the base repository:
+First, make sure you have a local copy of the base repository beside the folder
+where you will create your site. If you do not have one yet, clone it:
+
+```bash
+git clone https://github.com/mpperrusquia-ui/thinkwestky-data.git thinkwestky-data
+```
+
+Now create your new site folder **beside** (not inside) `thinkwestky-data`,
+initialize Git, and copy all files from `thinkwestky-data/starter/` (including
+hidden files like `.gitignore`, `.env.example`, and `.github/`):
 
 ```bash
 mkdir my-county-data
 cd my-county-data
 git init -b main
+cp -R ../thinkwestky-data/starter/. .
 ```
 
-Create this layout:
+That gives you the complete starter layout (with **no copy of the base code**):
 
 ```text
 my-county-data/
-  BASE_VERSION                     # one line: full 40-character base commit hash
   README.md
   package.json
-  .gitignore
+  .gitignore                       # ignores _site/, .base/, .env, refresh.log
+  .env.example                     # template for optional local API keys
   build/
-    config.json                    # your counties, sources, sections, wording, colors
+    config.json                    # complete starter config — edit in Step 4
     validation-overrides.json      # empty by default: { "overrides": [] }
-    assets/                        # optional: your logo, icons, custom font
-    data/                          # populated automatically by the refresh job
   scripts/
-    run-base.mjs                   # tiny runner that resolves local BASE_DIR or .base/
-    test-build.js                  # validates YOUR config, overrides, and data.json
+    run-base.mjs                   # runs the pinned base's build/refresh scripts
+    test-build.js                  # validates your config, overrides, data, workflows
   .github/
     workflows/
-      refresh.yml                  # monthly data fetch, tests, commit, deploy, alerts
+      refresh.yml                  # monthly fetch, tests, commit, deploy, alerts
       pages.yml                    # builds _site/ and publishes to GitHub Pages
 ```
 
-Put `_site/`, `.base/`, and `.env` in `.gitignore` so temporary build output,
-downloaded base files, and local API keys are never committed.
+*(If your local copy of `thinkwestky-data` is in another path, replace
+`../thinkwestky-data` with that path in the commands below.)*
 
 ---
 
 ## Step 2: Pin one exact base version (`BASE_VERSION`)
 
-Find the full 40-character commit hash of the base release you want to use, and
-save it as the only line in `BASE_VERSION`:
+Save the full 40-character commit hash of the base release you want to use as
+the only line in `BASE_VERSION`:
 
-```text
-<40-character-commit-hash>
+```bash
+git -C ../thinkwestky-data rev-parse HEAD > BASE_VERSION
+cat BASE_VERSION
 ```
 
-Your workflows download `https://github.com/mpperrusquia-ui/thinkwestky-data`
-at that exact hash into `.base/`. For local work without downloading from
-GitHub, set `BASE_DIR=/path/to/thinkwestky-data` before running commands.
+Verify that `BASE_VERSION` prints one 40-character lowercase hexadecimal hash
+(for example, `44135115a091f61d59f91cc179fc1e4653413bea`).
+
+Your GitHub Actions workflows download `mpperrusquia-ui/thinkwestky-data` at
+that exact hash into `.base/`. For local work, pass `BASE_DIR=../thinkwestky-data`
+so commands use your local copy without downloading from GitHub.
 
 ---
 
-## Step 3: Verify your county codes, BLS series IDs, and school districts
+## Step 3: Verify your county codes, school districts, and (if used) BLS series IDs
 
-Never invent or assume an agency ID:
+Never invent or guess an agency ID:
 
-1. **BLS LAUS series IDs (no key needed):**
-   Counties follow `LAUCN<5-digit-FIPS>00000000<measure>` (`03` rate, `04`
-   unemployed, `05` employed, `06` labor force) and states follow
+1. **County 5-digit FIPS codes:**
+   Look up your county in the official Census county reference file:
+   `https://www2.census.gov/geo/docs/reference/codes2020/national_county2020.txt`
+   Each line is `STATE|STATEFP|COUNTYFP|COUNTYNS|COUNTYNAME|CLASSFP|FUNCSTAT`.
+   Your 5-digit `fips` is `STATEFP` + `COUNTYFP` (e.g., `18` + `043` = `18043`).
+2. **School districts (`ccd_schools`, only if turning on `schools` — no key needed):**
+   Fetch your state's directory (replace `18` with your 2-digit state FIPS, and
+   `18043` with your 5-digit county FIPS):
+   ```bash
+   curl -fsSL "https://educationdata.urban.org/api/v1/school-districts/ccd/directory/2024/?fips=18" \
+     | node -e '
+       const j = JSON.parse(require("fs").readFileSync(0, "utf8"));
+       const rows = j.results.filter(r => String(r.county_code) === "18043" && r.agency_type === 1);
+       console.log(JSON.stringify(rows.map(r => ({ leaid: String(r.leaid), name: r.lea_name, county_code: r.county_code })), null, 2));
+     '
+   ```
+   Use `agency_type === 1` (regular public school districts, excluding regional
+   offices and special education or career cooperatives). Note in your README
+   that cross-county districts are assigned by NCES `county_code` (the county of
+   the district's administrative office).
+3. **BLS LAUS series IDs (only if turning on `bls_laus` — no key needed to verify):**
+   Counties follow `LAUCN<5-digit-FIPS>00000000<measure>` (`03` unemployment
+   rate, `04` unemployed, `05` employed, `06` labor force) and states follow
    `LAUST<2-digit-state-FIPS>0000000000003`. Confirm every ID against the free
-   BLS v1 endpoint:
+   BLS v1 endpoint before putting it in `config.json`:
    ```bash
    curl -fsSL -X POST -H "Content-Type: application/json" \
      "https://api.bls.gov/publicAPI/v1/timeseries/data/" \
-     -d '{"seriesid":["LAUCN170570000000003","LAUST170000000000003","LNU04000000"],"startyear":"2025","endyear":"2026"}'
+     -d '{"seriesid":["LAUCN180430000000003","LAUST180000000000003","LNU04000000"],"startyear":"2025","endyear":"2026"}'
    ```
    Check that `"status": "REQUEST_SUCCEEDED"` and `"message": []` (no `"does not exist"`).
-2. **School districts (`ccd_schools`, no key needed):**
-   Download your state's directory (replace `17` with your 2-digit state FIPS):
-   `https://educationdata.urban.org/api/v1/school-districts/ccd/directory/2024/?fips=17`
-   Filter to your counties' 5-digit `county_code` and `agency_type === 1`
-   (regular public school districts, excluding regional offices and special
-   education/career cooperatives). Note in your README how cross-county
-   districts are assigned (by NCES `county_code`, the county of the district's
-   administrative office).
 
 ---
 
-## Step 4: Write `build/config.json` and `build/validation-overrides.json`
+## Step 4: Edit `build/config.json`
 
-Create `build/validation-overrides.json`:
+`starter/build/config.json` starts as a valid placeholder so you can see the
+exact shape. Replace its contents with your own county (and **remove**
+`"sample_notice"` once you put in real county codes).
+
+Here is a complete example for a one-county site using the **four keyless
+sources** (jobs, commuting, population estimates, and schools — no API keys
+needed):
 
 ```json
 {
-  "overrides": []
+  "id": "floyd-county-in",
+  "counties": [
+    {
+      "key": "floyd",
+      "name": "Floyd County",
+      "short_name": "Floyd Co.",
+      "state": "IN",
+      "fips": "18043"
+    }
+  ],
+  "comparisons": [],
+  "school_districts": [
+    {
+      "key": "new_albany_floyd",
+      "name": "New Albany-Floyd Co Con Sch",
+      "county": "Floyd",
+      "state": "IN",
+      "state_fips": "18",
+      "leaid": "1807410"
+    }
+  ],
+  "sources": {
+    "bls_laus": false,
+    "bls_qcew": true,
+    "census_lodes": true,
+    "census_popest": true,
+    "census_acs": false,
+    "ccd_schools": true
+  },
+  "sections": [
+    "jobs",
+    "commuting",
+    "population",
+    "schools"
+  ],
+  "page": {
+    "title": "Floyd County, Indiana — County Data",
+    "heading": "Floyd County, Indiana",
+    "description": "Public federal jobs, commuting, population, and school figures for Floyd County, Indiana.",
+    "lede": "Public federal data for Floyd County, Indiana, updated automatically each month."
+  },
+  "header": {
+    "enabled": false
+  }
 }
 ```
 
-Create `build/config.json` with:
+Key fields to customize:
 
-- A unique `"id"` (lowercase letters, digits, hyphens — e.g. `"illinois-demo"`).
-  A unique `id` keeps offline caches and multi-build embeds completely separate
-  from every other county site (even if two sites both include a county named
-  `"Fulton County"`).
-- Your `"counties"` list (`key`, `name`, `short_name`, 2-letter `state`, 5-digit `fips`).
-- Your `"comparisons"` (state + U.S. BLS series IDs) and `"school_districts"`.
-- `"sources"`: set each source you want to `true` (`bls_laus`, `bls_qcew`,
-  `census_lodes`, `census_popest`, `census_acs`, `ccd_schools`). Every source is
-  optional; API keys are required only for `bls_laus` and `census_acs`.
-- `"sections"`: list the sections you want displayed (`workforce`, `history`,
-  `jobs`, `commuting`, `population`, `demographics`, `schools`, and optionally
-  `contact`).
-- `"page"`: title, heading, description, lede, and `"bls_source_note"`.
-- `"header": { "enabled": false }` for the plain unbranded default look (no
-  logo, no custom font, no contact section).
+- **`id`**: unique lowercase slug (letters, digits, hyphens, underscores). Keeps
+  offline caches and embeds separate from every other county data site.
+- **`counties`**: one or more counties with lowercase `key`, display `name`,
+  `short_name`, 2-letter `state`, and 5-digit `fips`.
+- **`sources`** and **`sections`**: every section you list must have its
+  matching source set to `true`:
+  - `workforce` / `history` → `bls_laus: true` (also add `comparisons` with
+    state and U.S. series IDs, plus `page.bls_source_note`)
+  - `jobs` → `bls_qcew: true`
+  - `commuting` → `census_lodes: true`
+  - `population` → `census_popest: true`
+  - `demographics` → `census_acs: true`
+  - `schools` → `ccd_schools: true` (also list your verified `school_districts`)
+- **`header`**: leave `{ "enabled": false }` for the plain unbranded default
+  look (no logo, no custom font, no contact section).
+- **`build/validation-overrides.json`**: keep `{ "overrides": [] }` unless you
+  later need to approve a one-time large real-world change.
 
 ---
 
-## Step 5: Test and preview locally before the first refresh
+## Step 5: Test, preview, and run your first refresh locally
 
-Validate your configuration and run your build's test suite:
-
-```bash
-BASE_DIR=/path/to/thinkwestky-data npm test
-```
-
-A brand-new build has no `build/data/data.json` yet. Preview the site structure
-and wording without hand-writing a data file using `--allow-empty-data`:
-
-```bash
-BASE_DIR=/path/to/thinkwestky-data npm run build:preview
-python3 -m http.server 8080 --directory _site
-```
-
-Open `http://localhost:8080` to verify your heading, description, and plain look.
-*(Normal builds — including GitHub Pages publishing — omit `--allow-empty-data`
-so an existing live site can never be overwritten with empty data if `data.json`
-is missing.)*
-
-To test a real refresh locally (without committing API keys):
-
-1. If you use `bls_laus` or `census_acs`, copy `.env.example` to `.env` and
-   paste your keys. Never commit `.env`.
-2. Run:
+1. **Validate your configuration, overrides, and workflows (offline, no keys):**
    ```bash
-   BASE_DIR=/path/to/thinkwestky-data npm run refresh
-   BASE_DIR=/path/to/thinkwestky-data npm test
-   BASE_DIR=/path/to/thinkwestky-data npm run build
+   BASE_DIR=../thinkwestky-data npm test
    ```
-   *(If you only enabled keyless sources, `npm run refresh` works with no `.env`
-   at all.)*
+   All 4 tests should pass. If a field in `build/config.json` has a typo or
+   wrong code, the test prints the exact field name and problem.
+
+2. **Preview the site structure before any data exists:**
+   A brand-new site has no `build/data/data.json` yet. Use `build:preview`
+   (which passes `--allow-empty-data`) so you can inspect the layout and wording
+   without hand-writing a data file:
+   ```bash
+   BASE_DIR=../thinkwestky-data npm run build:preview
+   python3 -m http.server 8080 --directory _site
+   ```
+   Open `http://localhost:8080` in your browser, then stop the server (`Ctrl+C`).
+   *(Normal `npm run build` and GitHub Pages publishing intentionally fail if
+   `build/data/data.json` is missing so a live site can never be overwritten
+   with empty data.)*
+
+3. **Run a real data refresh locally:**
+   - If you enabled `bls_laus` or `census_acs`, copy `.env.example` to `.env`,
+     paste your keys (never commit `.env`), and load them into your shell:
+     ```bash
+     set -a && source .env && set +a
+     ```
+   - If you only enabled keyless sources (`bls_qcew`, `census_lodes`,
+     `census_popest`, `ccd_schools`), no `.env` is needed at all.
+   ```bash
+   BASE_DIR=../thinkwestky-data npm run refresh
+   BASE_DIR=../thinkwestky-data npm test
+   BASE_DIR=../thinkwestky-data npm run build
+   ```
+   Inspect `build/data/data.json` or run `BASE_DIR=../thinkwestky-data npm run serve`
+   and open `http://localhost:8080` to verify your real figures.
 
 ---
 
 ## Step 6: Publish on GitHub Pages
 
-1. Create a new repository on GitHub (e.g. `my-county-data`) and push your
-   `main` branch.
-2. **Add API key secrets** (only for sources you turned on):
+1. **Commit your files and push to a new GitHub repository:**
+   ```bash
+   git add .
+   git commit -m "Initial county data site"
+   git remote add origin https://github.com/<your-github-username>/<repo-name>.git
+   git push -u origin main
+   ```
+   **Note about the first push:** If you pushed before running a local refresh
+   (so `build/data/data.json` does not exist yet), the automatic **Deploy site**
+   workflow will run and **fail with "Data file not found"**. That is expected
+   — it is a safety check preventing an empty site from being published. Once
+   you run **Refresh data** in Step 6.5 below, both workflows turn green.
+2. **Add API key secrets** (skip this step if you only use keyless sources):
    - Go to **Settings → Secrets and variables → Actions → New repository secret**.
    - Add `BLS_API_KEY` (if `bls_laus` is `true`).
    - Add `CENSUS_API_KEY` (if `census_acs` is `true`).
@@ -206,8 +296,9 @@ To test a real refresh locally (without committing API keys):
   source or one county is temporarily unavailable, healthy sources and counties
   still publish, missing figures keep their previous values marked **Not updated**,
   and an alert issue opens.
-- **Annual BLS key renewal:** BLS requires API keys to be renewed once a year.
-  Set a yearly calendar reminder to register a new key and update `BLS_API_KEY`.
+- **Annual BLS key renewal:** If you enabled `bls_laus`, BLS requires API keys
+  to be renewed once a year. Set a yearly calendar reminder to register a new
+  key and update `BLS_API_KEY`.
 - **Correcting a county FIPS code:** If you later fix a mistyped 5-digit FIPS
   code while keeping the same county `key`, the previous-value check will hold
   the source stale until you approve the expected new values once in

@@ -1,0 +1,37 @@
+{
+  "id": "my-county-data",
+  "sample_notice": "Replace this starter configuration with your real county FIPS codes and remove sample_notice before refreshing live data.",
+  "counties": [
+    {
+      "key": "example",
+      "name": "Example County",
+      "short_name": "Example Co.",
+      "state": "XX",
+      "fips": "99001"
+    }
+  ],
+  "comparisons": [],
+  "school_districts": [],
+  "sources": {
+    "bls_laus": false,
+    "bls_qcew": true,
+    "census_lodes": true,
+    "census_popest": true,
+    "census_acs": false,
+    "ccd_schools": false
+  },
+  "sections": [
+    "jobs",
+    "commuting",
+    "population"
+  ],
+  "page": {
+    "title": "Example County — County Data",
+    "heading": "Example County",
+    "description": "Public federal jobs, commuting, and population figures for Example County.",
+    "lede": "Public federal data for Example County, updated automatically each month."
+  },
+  "header": {
+    "enabled": false
+  }
+}

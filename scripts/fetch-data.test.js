@@ -1,7 +1,7 @@
 // Run with: npm test   (no network, no API keys needed)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
@@ -2707,4 +2707,98 @@ test('H3: default population_min accepts Loving County, TX (46) while still reje
   const tooSmall = structuredClone(loving);
   tooSmall['loving.population'].value = 5;
   assert.ok(sanityCheck(tooSmall, {}, { countyKeys: ['loving'] }).some((p) => /population 5 outside/.test(p)));
+});
+
+test('J2: starter/ template copies into an empty folder, has no base code or branding, and its test passes for any valid build', () => {
+  const starterDir = path.join(ROOT, 'starter');
+  const requiredFiles = [
+    'package.json',
+    '.gitignore',
+    '.env.example',
+    'README.md',
+    'build/config.json',
+    'build/validation-overrides.json',
+    'scripts/run-base.mjs',
+    'scripts/test-build.js',
+    '.github/workflows/refresh.yml',
+    '.github/workflows/pages.yml',
+  ];
+  for (const rel of requiredFiles) {
+    assert.equal(existsSync(path.join(starterDir, rel)), true, `Missing starter file: starter/${rel}`);
+  }
+  assert.equal(existsSync(path.join(starterDir, 'base')), false, 'starter/ must never contain base code');
+
+  // Verify zero EDP or Illinois branding or license wording in starter/
+  const walk = (dir) => {
+    const out = [];
+    for (const ent of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) out.push(...walk(full));
+      else out.push(full);
+    }
+    return out;
+  };
+  for (const f of walk(starterDir)) {
+    const text = readFileSync(f, 'utf8');
+    // Allow repository URL mpperrusquia-ui/thinkwestky-data, reject any EDP/Illinois branding or license wording
+    const stripped = text.replace(/mpperrusquia-ui\/thinkwestky-data(?:\.git)?/g, '');
+    assert.doesNotMatch(stripped, /thinkwest|hickman|peoria|knox|17057|17095|17143|270-970|1a428a|f5333f|c8202b|montserrat/i, `Branding leaked into ${path.relative(ROOT, f)}`);
+    assert.doesNotMatch(stripped, /\bMIT License\b|\bApache License\b|\bGPL\b/i, `License wording leaked into ${path.relative(ROOT, f)}`);
+  }
+
+  // Copy starter/ into an empty folder, pin HEAD, run npm test and npm run build:preview
+  const tmp = mkdtempSync(path.join(os.tmpdir(), 'twky-j2-starter-'));
+  try {
+    const proj = path.join(tmp, 'my-county-data');
+    mkdirSync(proj, { recursive: true });
+    cpSync(starterDir, proj, { recursive: true });
+    const headHash = spawnSync('git', ['-C', ROOT, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
+    writeFileSync(path.join(proj, 'BASE_VERSION'), `${headHash}\n`);
+
+    const env = { ...process.env, BASE_DIR: ROOT };
+    const t1 = spawnSync('npm', ['test'], { cwd: proj, env, encoding: 'utf8' });
+    assert.equal(t1.status, 0, `Starter npm test failed as-is:\n${t1.stdout}\n${t1.stderr}`);
+
+    // Change config to a 1-county build in a completely different state (no Kentucky or Illinois)
+    const oneCountyCfg = {
+      id: 'indiana-one-county-test',
+      counties: [
+        { key: 'floyd', name: 'Floyd County', short_name: 'Floyd Co.', state: 'IN', fips: '18043' },
+      ],
+      comparisons: [],
+      school_districts: [],
+      sources: {
+        bls_laus: false,
+        bls_qcew: true,
+        census_lodes: true,
+        census_popest: true,
+        census_acs: false,
+        ccd_schools: false,
+      },
+      sections: ['jobs', 'commuting', 'population'],
+      page: {
+        title: 'Floyd County, Indiana — County Data',
+        heading: 'Floyd County, Indiana',
+        description: 'Public federal jobs, commuting, and population figures for Floyd County, Indiana.',
+        lede: 'Public federal data for Floyd County, Indiana.',
+      },
+      header: { enabled: false },
+    };
+    writeFileSync(path.join(proj, 'build', 'config.json'), `${JSON.stringify(oneCountyCfg, null, 2)}\n`);
+
+    const t2 = spawnSync('npm', ['test'], { cwd: proj, env, encoding: 'utf8' });
+    assert.equal(t2.status, 0, `Starter npm test failed for custom 1-county build:\n${t2.stdout}\n${t2.stderr}`);
+
+    const b1 = spawnSync('npm', ['run', 'build:preview'], { cwd: proj, env, encoding: 'utf8' });
+    assert.equal(b1.status, 0, `Starter build:preview failed:\n${b1.stdout}\n${b1.stderr}`);
+    assert.equal(existsSync(path.join(proj, '_site', 'index.html')), true);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+
+  // Verify docs/NEW-BUILD.md documents starter/, a complete config.json example, and the expected first-push Deploy site failure
+  const guide = readFileSync(path.join(ROOT, 'docs', 'NEW-BUILD.md'), 'utf8');
+  assert.match(guide, /starter\//, 'docs/NEW-BUILD.md must reference starter/ files');
+  assert.match(guide, /"counties"\s*:/, 'docs/NEW-BUILD.md must include a complete example config.json');
+  assert.match(guide, /Deploy site[\s\S]{0,200}(fail|red|no data)/i, 'docs/NEW-BUILD.md must explain the expected first-push Deploy site failure before data exists');
 });

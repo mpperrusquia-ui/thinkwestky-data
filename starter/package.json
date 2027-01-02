@@ -1,0 +1,16 @@
+{
+  "name": "county-data-site",
+  "private": true,
+  "description": "Static county data website powered by the pinned county-data base repository",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "refresh": "node scripts/run-base.mjs refresh",
+    "build": "node scripts/run-base.mjs build",
+    "build:preview": "node scripts/run-base.mjs build --allow-empty-data",
+    "test": "node --test scripts/test-build.js",
+    "serve": "npm run build && python3 -m http.server 8080 --directory _site"
+  }
+}

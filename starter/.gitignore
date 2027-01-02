@@ -1,0 +1,5 @@
+_site/
+.base/
+.env
+refresh.log
+.DS_Store
