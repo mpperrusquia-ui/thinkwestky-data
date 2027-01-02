@@ -1,7 +1,7 @@
 // NCES Common Core of Data (CCD) adapter via Urban Institute Education Data API.
 // Zero dependencies. Groups school requests by 2-digit state FIPS.
 
-import { fetchJson, metric, round } from '../core/http.js';
+import { fetchJson, metric, PARTIAL_MISSING, round } from '../core/http.js';
 
 export const SCHOOLS_SOURCE = 'NCES Common Core of Data, via Urban Institute Education Data Portal';
 export const SCHOOLS_URL = 'https://educationdata.urban.org/documentation/school-districts.html';
@@ -47,6 +47,7 @@ export async function fetchSchools(
   const started = Date.now();
   const byState = groupDistrictsByState(districts);
   const allMetrics = {};
+  const missing = [];
 
   for (const [stateFips, stateDistricts] of byState.entries()) {
     let found = false;
@@ -71,24 +72,31 @@ export async function fetchSchools(
       if (!hasPopulatedData) continue;
 
       const byLeaid = new Map(results.map((r) => [String(r.leaid), r]));
-      const missingDistricts = [];
+      const stateMissing = [];
+      let stateMatched = 0;
       for (const d of stateDistricts) {
         const r = byLeaid.get(d.leaid);
         const enrollment = r ? parsePositiveNum(r.enrollment) : null;
         const teachers = r ? parsePositiveNum(r.teachers_total_fte) : null;
         if (!r || enrollment == null || teachers == null) {
-          missingDistricts.push(`${d.name} (${d.leaid})`);
+          stateMissing.push({
+            keyPrefix: `schools.${d.key}.`,
+            label: `${d.name} (${d.leaid})`,
+            reason: `Schools: missing enrollment/teacher data in ${y} for ${d.name} (${d.leaid})`,
+          });
           continue;
         }
+        stateMatched++;
         Object.assign(allMetrics, buildSchoolMetrics(d.key, {
           year: Number(r.year) || y,
           enrollment,
           teachers_total_fte: teachers,
         }));
       }
-      if (missingDistricts.length) {
-        throw new Error(`Schools: missing enrollment/teacher data in ${y} for ${missingDistricts.join(', ')}`);
+      if (stateMatched === 0) {
+        throw new Error(stateMissing[0]?.reason || `Schools: none of the configured districts in state ${stateFips} had enrollment/teacher data in ${y}`);
       }
+      missing.push(...stateMissing);
       found = true;
       break;
     }
@@ -96,5 +104,9 @@ export async function fetchSchools(
       throw new Error(`Schools: no populated state directory found for state ${stateFips} in the last 6 years`);
     }
   }
+  if (Object.keys(allMetrics).length === 0) {
+    throw new Error(missing[0]?.reason || 'Schools: no configured district found');
+  }
+  if (missing.length) allMetrics[PARTIAL_MISSING] = missing;
   return allMetrics;
 }

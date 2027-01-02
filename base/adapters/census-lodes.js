@@ -15,7 +15,7 @@
 import { Readable } from 'node:stream';
 import zlib from 'node:zlib';
 import readline from 'node:readline';
-import { DEFAULT_USER_AGENT, fetchBuffer, metric, redactSecrets } from '../core/http.js';
+import { DEFAULT_USER_AGENT, fetchBuffer, metric, PARTIAL_MISSING, redactSecrets } from '../core/http.js';
 
 export const LODES_SOURCE = 'U.S. Census Bureau, LEHD Origin-Destination Employment Statistics (LODES 8)';
 export const LODES_URL = 'https://lehd.ces.census.gov/data/';
@@ -132,10 +132,16 @@ export async function aggregateLodesGzipStream(stream, targetFipsSet, statsByFip
 export function buildLodesMetrics(year, counties, statsByFips, countyNames) {
   const period = String(year);
   const out = {};
+  const missing = [];
   for (const c of counties) {
     const st = statsByFips.get(c.fips);
     if (!st || st.total <= 0) {
-      throw new Error(`LODES: county ${c.name} (${c.fips}) has no workplace jobs in ${year}`);
+      missing.push({
+        keyPrefix: `${c.key}.`,
+        label: `${c.name} (${c.fips})`,
+        reason: `LODES: county ${c.name} (${c.fips}) has no workplace jobs in ${year}`,
+      });
+      continue;
     }
     const inCommuters = st.total - st.residents;
     out[`${c.key}.lodes_jobs_total`] = metric(
@@ -159,6 +165,10 @@ export function buildLodesMetrics(year, counties, statsByFips, countyNames) {
       );
     });
   }
+  if (Object.keys(out).length === 0) {
+    throw new Error(missing[0]?.reason || `LODES: no configured county has workplace jobs in ${year}`);
+  }
+  if (missing.length) out[PARTIAL_MISSING] = missing;
   return out;
 }
 

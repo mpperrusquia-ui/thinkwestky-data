@@ -1,6 +1,6 @@
 // BLS Local Area Unemployment Statistics (LAUS) adapter. Zero dependencies.
 
-import { fetchJson, metric, parseFiniteNum, redactSecrets, round } from '../core/http.js';
+import { fetchJson, metric, parseFiniteNum, PARTIAL_MISSING, redactSecrets, round } from '../core/http.js';
 
 export const BLS_SOURCE = 'U.S. Bureau of Labor Statistics, Local Area Unemployment Statistics';
 export const BLS_URL = 'https://www.bls.gov/lau/';
@@ -34,14 +34,16 @@ export async function fetchBls(seriesIds, apiKey, startYear, endYear, { userAgen
     if (j.status !== 'REQUEST_SUCCEEDED') {
       throw new Error(redactSecrets(`BLS: ${j.status} — ${(j.message || []).join('; ')}`, [apiKey]));
     }
+    const seriesList = j.Results?.series || [];
+    const hasAnyObs = seriesList.some((s) => Array.isArray(s.data) && s.data.length > 0);
     const msgs = (j.message || []).map((m) => redactSecrets(m, [apiKey]));
     const fatal = msgs.filter((m) => /does not exist/i.test(m));
-    if (fatal.length) throw new Error(`BLS: ${fatal.join('; ')}`);
-    const warnings = msgs.filter((m) => /No Data/i.test(m));
+    if (fatal.length && !hasAnyObs) throw new Error(`BLS: ${fatal.join('; ')}`);
+    const warnings = msgs.filter((m) => /No Data|does not exist/i.test(m));
     if (warnings.length) {
       for (const w of warnings) console.warn(`BLS warning: ${w}`);
     }
-    for (const s of j.Results?.series || []) out[s.seriesID] = s.data || [];
+    for (const s of seriesList) out[s.seriesID] = s.data || [];
   }
   return out;
 }
@@ -69,6 +71,8 @@ const isPreliminary = (obs) => obs.footnotes.some((f) => /preliminary/i.test(f))
 export function buildBlsMetrics(raw, { counties, comparisons = [] }) {
   const metrics = {};
   const indexed = Object.fromEntries(Object.entries(raw).map(([id, obs]) => [id, indexSeries(obs)]));
+  const missing = [];
+  const presentCounties = [];
 
   for (const county of counties) {
     const key = county.key;
@@ -80,8 +84,19 @@ export function buildBlsMetrics(raw, { counties, comparisons = [] }) {
       .filter((k) => Object.values(byMeasure).every((m) => k in m))
       .sort();
     const latest = months.at(-1);
-    if (!latest) throw new Error(`BLS: no complete month for ${county.name} (${county.fips})`);
+    const annualYears = Object.keys(byMeasure.unemployment_rate).filter((k) => /^\d{4}$/.test(k));
+    if (!latest || annualYears.length < 6) {
+      missing.push({
+        keyPrefix: `${key}.`,
+        label: `${county.name} (${county.fips})`,
+        reason: !latest
+          ? `BLS: no complete month for ${county.name} (${county.fips})`
+          : `BLS: expected 6 annual average years for ${county.name} (${county.fips}), found ${annualYears.length}`,
+      });
+      continue;
+    }
 
+    presentCounties.push(county);
     for (const [name, m] of Object.entries(MEASURES)) {
       const obs = byMeasure[name][latest];
       const extra = { series: lausSeriesId(county.fips, m.code) };
@@ -90,9 +105,13 @@ export function buildBlsMetrics(raw, { counties, comparisons = [] }) {
     }
   }
 
-  // Annual averages: the six most recent years present across all counties and comparisons.
+  if (presentCounties.length === 0) {
+    throw new Error(missing[0]?.reason || 'BLS: no complete month for any configured county');
+  }
+
+  // Annual averages: the six most recent years present across all present counties and comparisons.
   const rateSeries = [
-    ...counties.map((c) => [c.key, lausSeriesId(c.fips, '03')]),
+    ...presentCounties.map((c) => [c.key, lausSeriesId(c.fips, '03')]),
     ...comparisons.map((c) => [c.key, c.series]),
   ];
   const annualSets = rateSeries.map(([, id]) =>
@@ -114,6 +133,7 @@ export function buildBlsMetrics(raw, { counties, comparisons = [] }) {
     }
   }
 
+  if (missing.length) metrics[PARTIAL_MISSING] = missing;
   return metrics;
 }
 

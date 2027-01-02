@@ -1,7 +1,7 @@
 // U.S. Census Bureau ACS 5-Year Estimates adapter. Zero dependencies.
 // Groups requests by state and keys every county strictly by full 5-digit FIPS (N3).
 
-import { fetchJson, metric, parseFiniteNum, round } from '../core/http.js';
+import { fetchJson, metric, parseFiniteNum, PARTIAL_MISSING, round } from '../core/http.js';
 
 export const CENSUS_URL = 'https://www.census.gov/programs-surveys/acs';
 
@@ -104,11 +104,19 @@ export function buildCensusMetrics(vintage, vars, baseRows, subjectRows, countie
   const subjByFips = indexCensusRowsByFips5(subjectRows, 'subject');
 
   const metrics = {};
+  const missing = [];
   for (const county of counties) {
     const key = county.key;
     const bRow = baseByFips.get(county.fips);
     const sRow = subjByFips.get(county.fips);
-    if (!bRow || !sRow) throw new Error(`Census: missing row for ${county.name} (${county.fips})`);
+    if (!bRow || !sRow) {
+      missing.push({
+        keyPrefix: `${key}.`,
+        label: `${county.name} (${county.fips})`,
+        reason: `Census: missing row for ${county.name} (${county.fips})`,
+      });
+      continue;
+    }
 
     const val = (name) => {
       const spec = vars[name];
@@ -120,19 +128,25 @@ export function buildCensusMetrics(vintage, vars, baseRows, subjectRows, countie
       return n;
     };
 
+    const countyMetrics = {};
     for (const [name, spec] of Object.entries(vars)) {
       if (spec.internal) continue;
-      metrics[`${key}.${name}`] = metric(val(name), spec.unit, period, 'year_range', source, url, 'census', { series: spec.code });
+      countyMetrics[`${key}.${name}`] = metric(val(name), spec.unit, period, 'year_range', source, url, 'census', { series: spec.code });
     }
     const povUniverse = val('poverty_universe');
     if (!(povUniverse > 0)) {
       throw new Error(`Census: poverty universe must be positive in ${county.name} (${povUniverse})`);
     }
-    metrics[`${key}.poverty_rate`] = metric(
+    countyMetrics[`${key}.poverty_rate`] = metric(
       round((val('poverty_below') / povUniverse) * 100, 1), 'percent', period, 'year_range', source, url, 'census',
       { series: `${vars.poverty_below.code} / ${vars.poverty_universe.code}` },
     );
+    Object.assign(metrics, countyMetrics);
   }
+  if (Object.keys(metrics).length === 0) {
+    throw new Error(missing[0]?.reason || 'Census: no configured county found in response');
+  }
+  if (missing.length) metrics[PARTIAL_MISSING] = missing;
   return metrics;
 }
 

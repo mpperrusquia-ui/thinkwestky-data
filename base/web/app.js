@@ -240,13 +240,13 @@
 
   function historyYears(series) {
     const years = new Set();
-    const firstKey = series[0]?.key;
-    if (!firstKey) return [];
-    const prefix = `${firstKey}.unemployment_rate_annual.`;
-    for (const k of Object.keys(data.metrics)) {
-      if (!k.startsWith(prefix)) continue;
-      const yr = k.slice(prefix.length);
-      if (/^\d{4}$/.test(yr)) years.add(yr);
+    for (const s of series) {
+      const prefix = `${s.key}.unemployment_rate_annual.`;
+      for (const k of Object.keys(data.metrics)) {
+        if (!k.startsWith(prefix)) continue;
+        const yr = k.slice(prefix.length);
+        if (/^\d{4}$/.test(yr)) years.add(yr);
+      }
     }
     return [...years].sort();
   }
@@ -727,8 +727,7 @@
     }
     const acsEl = document.getElementById('acs-vintage');
     if (acsEl) {
-      const firstCounty = cfg.counties?.[0]?.key;
-      const acs = firstCounty ? M(`${firstCounty}.population`) : null;
+      const acs = (cfg.counties || []).map((c) => M(`${c.key}.population`)).find(Boolean) || null;
       acsEl.textContent = acs ? `, ${fmtPeriod(acs.period, inferPeriodType(acs))}` : '';
     }
     applyEmbedSection();

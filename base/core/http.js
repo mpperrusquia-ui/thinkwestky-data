@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 export const DEFAULT_USER_AGENT = 'county-data-pwa/1.0';
+export const PARTIAL_MISSING = Symbol('partialMissing');
 
 // Scrub real secret values (raw + URL-encoded) and common key patterns before logging.
 export function redactSecrets(input, extraSecrets = []) {

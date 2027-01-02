@@ -8,7 +8,7 @@
 //     NEVER store or display that 0: store { value: null, disclosed: false } and NEVER sum industry rows.
 //   - A 404 for an unpublished quarter is normal and falls back to the preceding quarter.
 
-import { DEFAULT_USER_AGENT, fetchBuffer, metric, parseCsv, parseFiniteNum } from '../core/http.js';
+import { DEFAULT_USER_AGENT, fetchBuffer, metric, parseCsv, parseFiniteNum, PARTIAL_MISSING } from '../core/http.js';
 
 export const QCEW_SOURCE = 'U.S. Bureau of Labor Statistics, Quarterly Census of Employment and Wages';
 export const QCEW_URL = 'https://www.bls.gov/cew/';
@@ -154,47 +154,86 @@ export async function fetchQcew(
 ) {
   if (!counties?.length) return {};
   const deadline = Date.now() + totalBudgetMs;
-  const firstCounty = counties[0];
+  const quarters = candidateQuarters(now, 8);
 
   let foundYear = null;
   let foundQtr = null;
-  let firstCsv = null;
+  const prefetchedCsvByFips = new Map();
 
-  for (const { year, qtr } of candidateQuarters(now, 8)) {
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) throw new Error(`QCEW: exceeded total time budget (${totalBudgetMs}ms)`);
+  // Probe the newest published quarter using the first county; if it 404s on every
+  // quarter (e.g. an invalid or missing county code), fall back to subsequent counties.
+  for (const probeCounty of counties) {
+    for (const { year, qtr } of quarters) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw new Error(`QCEW: exceeded total time budget (${totalBudgetMs}ms)`);
+      try {
+        const res = await fetchBuffer(qcewCsvUrl(year, qtr, probeCounty.fips), {
+          timeoutMs: Math.min(timeoutMs, remaining),
+          retries,
+          retryDelayMs,
+          userAgent,
+        });
+        foundYear = year;
+        foundQtr = qtr;
+        prefetchedCsvByFips.set(probeCounty.fips, res.body.toString('utf8'));
+        break;
+      } catch (err) {
+        if (err.status === 404) continue; // Unpublished quarter or missing county
+        throw err;
+      }
+    }
+    if (foundYear != null) break;
+  }
+
+  if (foundYear == null) {
+    throw new Error('QCEW: no published quarter found in the last 8 quarters');
+  }
+
+  const out = {};
+  const missing = [];
+  for (const c of counties) {
+    let csvText = prefetchedCsvByFips.get(c.fips);
+    if (csvText == null) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw new Error(`QCEW: exceeded total time budget (${totalBudgetMs}ms)`);
+      try {
+        const res = await fetchBuffer(qcewCsvUrl(foundYear, foundQtr, c.fips), {
+          timeoutMs: Math.min(timeoutMs, remaining),
+          retries,
+          retryDelayMs,
+          userAgent,
+        });
+        csvText = res.body.toString('utf8');
+      } catch (err) {
+        if (err.status === 404) {
+          missing.push({
+            keyPrefix: `${c.key}.`,
+            label: `${c.name} (${c.fips})`,
+            reason: `QCEW: county ${c.name} (${c.fips}) missing (HTTP 404) for ${foundYear}-Q${foundQtr}`,
+          });
+          continue;
+        }
+        throw err;
+      }
+    }
     try {
-      const res = await fetchBuffer(qcewCsvUrl(year, qtr, firstCounty.fips), {
-        timeoutMs: Math.min(timeoutMs, remaining),
-        retries,
-        retryDelayMs,
-        userAgent,
-      });
-      foundYear = year;
-      foundQtr = qtr;
-      firstCsv = res.body.toString('utf8');
-      break;
+      Object.assign(out, parseQcewCsv(csvText, c, foundYear, foundQtr));
     } catch (err) {
-      if (err.status === 404) continue; // Unpublished quarter is normal
+      if (/missing from CSV/i.test(err.message)) {
+        missing.push({
+          keyPrefix: `${c.key}.`,
+          label: `${c.name} (${c.fips})`,
+          reason: err.message,
+        });
+        continue;
+      }
       throw err;
     }
   }
 
-  if (foundYear == null || !firstCsv) {
-    throw new Error('QCEW: no published quarter found in the last 8 quarters');
+  if (Object.keys(out).length === 0) {
+    throw new Error(missing[0]?.reason || `QCEW: no configured county found for ${foundYear}-Q${foundQtr}`);
   }
-
-  const out = parseQcewCsv(firstCsv, firstCounty, foundYear, foundQtr);
-  for (const c of counties.slice(1)) {
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) throw new Error(`QCEW: exceeded total time budget (${totalBudgetMs}ms)`);
-    const res = await fetchBuffer(qcewCsvUrl(foundYear, foundQtr, c.fips), {
-      timeoutMs: Math.min(timeoutMs, remaining),
-      retries,
-      retryDelayMs,
-      userAgent,
-    });
-    Object.assign(out, parseQcewCsv(res.body.toString('utf8'), c, foundYear, foundQtr));
-  }
+  if (missing.length) out[PARTIAL_MISSING] = missing;
   return out;
 }

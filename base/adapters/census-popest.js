@@ -7,7 +7,7 @@
 //   - Filter strictly to county rows (SUMLEV === '050') matched by 5-digit FIPS.
 //   - Returns annual population (2020..releaseYear) plus births, deaths, and net migration for releaseYear.
 
-import { DEFAULT_USER_AGENT, fetchBuffer, metric, parseCsv, parseFiniteNum } from '../core/http.js';
+import { DEFAULT_USER_AGENT, fetchBuffer, metric, parseCsv, parseFiniteNum, PARTIAL_MISSING } from '../core/http.js';
 
 export const POPEST_URL = 'https://www.census.gov/programs-surveys/popest.html';
 
@@ -50,18 +50,27 @@ export function parsePopestCsv(csvText, counties, releaseYear) {
 
   const source = popestSource(releaseYear);
   const out = {};
+  const missing = [];
 
   for (const c of counties) {
     const row = byFips.get(c.fips);
     if (!row) {
-      throw new Error(`PopEst: county ${c.name} (${c.fips}) missing from vintage ${releaseYear} CSV`);
+      missing.push({
+        keyPrefix: `${c.key}.`,
+        label: `${c.name} (${c.fips})`,
+        reason: `PopEst: county ${c.name} (${c.fips}) missing from vintage ${releaseYear} CSV`,
+      });
+      continue;
     }
+    const countyMetrics = {};
+    let badField = null;
     for (const yr of years) {
       const pop = parseFiniteNum(row[`POPESTIMATE${yr}`]);
       if (pop == null) {
-        throw new Error(`PopEst: invalid POPESTIMATE${yr} for ${c.name}`);
+        badField = `PopEst: invalid POPESTIMATE${yr} for ${c.name}`;
+        break;
       }
-      out[`${c.key}.popest.${yr}`] = metric(
+      countyMetrics[`${c.key}.popest.${yr}`] = metric(
         Math.round(pop), 'persons', String(yr), 'year', source, POPEST_URL, 'popest',
         { release_year: releaseYear },
       );
@@ -69,9 +78,11 @@ export function parsePopestCsv(csvText, counties, releaseYear) {
     const births = parseFiniteNum(row[`BIRTHS${releaseYear}`]);
     const deaths = parseFiniteNum(row[`DEATHS${releaseYear}`]);
     const netmig = parseFiniteNum(row[`NETMIG${releaseYear}`]);
-    if (births == null || deaths == null || netmig == null) {
-      throw new Error(`PopEst: invalid components of change (${releaseYear}) for ${c.name}`);
+    if (!badField && (births == null || deaths == null || netmig == null)) {
+      badField = `PopEst: invalid components of change (${releaseYear}) for ${c.name}`;
     }
+    if (badField) throw new Error(badField);
+    Object.assign(out, countyMetrics);
     out[`${c.key}.popest_births`] = metric(
       Math.round(births), 'persons', String(releaseYear), 'year', source, POPEST_URL, 'popest',
       { release_year: releaseYear },
@@ -86,6 +97,10 @@ export function parsePopestCsv(csvText, counties, releaseYear) {
     );
   }
 
+  if (Object.keys(out).length === 0) {
+    throw new Error(missing[0]?.reason || `PopEst: no configured county found in vintage ${releaseYear} CSV`);
+  }
+  if (missing.length) out[PARTIAL_MISSING] = missing;
   return out;
 }
 

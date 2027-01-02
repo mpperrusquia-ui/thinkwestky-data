@@ -12,7 +12,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { loadConfig, normalizeConfig, validateConfig } from './config.js';
-import { redactSecrets } from './http.js';
+import { PARTIAL_MISSING, redactSecrets } from './http.js';
 import { figuresChanged, merge } from './merge.js';
 import { loadOverrides, sanityCheck } from './validate.js';
 import { fetchBlsForConfig, fetchLmaForConfig } from '../adapters/bls-laus.js';
@@ -94,10 +94,12 @@ export async function runRefresh({
 
   const fresh = {};
   const failed = new Set();
+  const partialMissingByDataset = new Map();
   const errors = [];
   const run = async (dataset, fn) => {
     try {
       const batch = await fn();
+      const partialMissing = Array.isArray(batch?.[PARTIAL_MISSING]) ? batch[PARTIAL_MISSING] : [];
       const prevForDataset = Object.fromEntries(
         Object.entries(previous).filter(([, m]) => m.dataset === dataset),
       );
@@ -117,7 +119,19 @@ export async function runRefresh({
         return;
       }
       Object.assign(fresh, batch);
-      log(`ok     ${dataset}`);
+      if (partialMissing.length) {
+        const prefixes = new Set();
+        for (const miss of partialMissing) {
+          if (miss?.keyPrefix) prefixes.add(miss.keyPrefix);
+          const msg = redactSecrets(`${dataset}: ${miss?.reason || `missing ${miss?.label || 'entity'}`}`);
+          errors.push(msg);
+          error(`PARTIAL ${msg}`);
+        }
+        if (prefixes.size) partialMissingByDataset.set(dataset, prefixes);
+        log(`partial ${dataset} (${partialMissing.length} missing)`);
+      } else {
+        log(`ok     ${dataset}`);
+      }
     } catch (err) {
       const msg = redactSecrets(err.message);
       failed.add(dataset);
@@ -134,7 +148,7 @@ export async function runRefresh({
   if (config.sources.census_acs && sources.census) await run('census', sources.census);
   if (config.sources.ccd_schools && sources.schools) await run('schools', sources.schools);
 
-  const metrics = merge(previous, fresh, failed);
+  const metrics = merge(previous, fresh, failed, partialMissingByDataset);
   // Drop LMA figures entirely if the area is not (or no longer) confirmed.
   if (!lmaEnabled) for (const k of Object.keys(metrics)) if (k.startsWith('lma.')) delete metrics[k];
 

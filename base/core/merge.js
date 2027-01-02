@@ -1,11 +1,22 @@
 // Merging per-dataset metrics and detecting true figure changes. Zero dependencies.
 
 // Fresh metrics replace everything from their dataset. For a failed dataset,
-// the previous values are carried forward with stale: true.
-export function merge(previous, fresh, failedDatasets) {
+// all previous values are carried forward with stale: true. For a partially
+// missing dataset (one county or district absent), only the missing entity's
+// previous values are carried forward with stale: true.
+export function merge(previous, fresh, failedDatasets, partialMissingByDataset = null) {
   const out = {};
   for (const [k, m] of Object.entries(previous)) {
-    if (failedDatasets.has(m.dataset)) out[k] = { ...m, stale: true };
+    if (failedDatasets.has(m.dataset)) {
+      out[k] = { ...m, stale: true };
+    } else if (partialMissingByDataset?.has(m.dataset)) {
+      for (const prefix of partialMissingByDataset.get(m.dataset)) {
+        if (k.startsWith(prefix)) {
+          out[k] = { ...m, stale: true };
+          break;
+        }
+      }
+    }
   }
   Object.assign(out, fresh);
   return Object.fromEntries(Object.entries(out).sort(([a], [b]) => a.localeCompare(b)));

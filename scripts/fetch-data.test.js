@@ -6,7 +6,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { loadConfig, normalizeConfig, validateConfig } from '../base/core/config.js';
-import { fetchJson } from '../base/core/http.js';
+import { fetchJson, PARTIAL_MISSING } from '../base/core/http.js';
 import { figuresChanged, merge } from '../base/core/merge.js';
 import { comparePeriods, parsePeriod, sanityCheck } from '../base/core/validate.js';
 import { runRefresh } from '../base/core/refresh.js';
@@ -793,7 +793,8 @@ test('B1 (M5): fetchSchools queries once per state-year (?fips=21), falls back o
     assert.equal(m['schools.fulton_independent.student_teacher_ratio'].value, 16.3);
     assert.equal(m['schools.hickman_county.teachers_fte'].value, 55);
 
-    // Missing one configured district from a populated state-year reply must fail
+    // Stage 3D H1: missing one configured district isolates only that district (reporting it in PARTIAL_MISSING)
+    // while keeping the present districts fresh; if ALL districts are missing, fetchSchools still rejects.
     globalThis.fetch = async (url) => {
       if (String(url).includes('/2024/')) {
         return new Response(JSON.stringify({
@@ -806,9 +807,24 @@ test('B1 (M5): fetchSchools queries once per state-year (?fips=21), falls back o
       }
       return new Response(JSON.stringify({ results: [] }), { status: 200 });
     };
+    const partial = await fetchSchools(2024, { timeoutMs: 5000, totalBudgetMs: 10000, retryDelayMs: 1 });
+    assert.equal(partial['schools.fulton_county.enrollment'].value, 611);
+    assert.equal(partial['schools.fulton_independent.enrollment'].value, 293);
+    assert.equal(partial['schools.hickman_county.enrollment'], undefined);
+    assert.ok(partial[PARTIAL_MISSING]?.some((x) => /Hickman County Schools/.test(x.reason)));
+
+    // All districts missing must still fail the whole source
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('/2024/')) {
+        return new Response(JSON.stringify({
+          results: [{ year: 2024, leaid: '2100001', enrollment: 5000, teachers_total_fte: 300 }],
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ results: [] }), { status: 200 });
+    };
     await assert.rejects(
       () => fetchSchools(2024, { timeoutMs: 5000, totalBudgetMs: 10000, retryDelayMs: 1 }),
-      /Hickman County Schools/,
+      /Fulton County Schools/,
     );
   } finally {
     globalThis.fetch = origFetch;
@@ -2403,5 +2419,220 @@ test('G5: LODES re-downloads when a county FIPS changes even if key and year mat
     assert.equal(corrected['fulton.lodes_jobs_total'].county_fips, '21083');
   } finally {
     globalThis.fetch = origFetch;
+  }
+});
+
+test('H1: one missing county or district isolates only that entity across all 6 sources (old values stale, no-old absent, exit 2), while all-missing still fails', async () => {
+  const zlib = await import('node:zlib');
+  const sampleCfg = JSON.parse(readFileSync(path.join(ROOT, 'builds', 'sample', 'config.json'), 'utf8'));
+  const counties3 = [
+    { key: 'fulton', name: 'Fulton County', short_name: 'Fulton Co.', state: 'KY', fips: '21075' },
+    { key: 'hickman', name: 'Hickman County', short_name: 'Hickman Co.', state: 'KY', fips: '21105' },
+    { key: 'ghost', name: 'Ghost County', short_name: 'Ghost Co.', state: 'KY', fips: '21999' },
+  ];
+  const districts3 = [
+    { key: 'fulton_county', name: 'Fulton County Schools', county: 'Fulton', state: 'KY', state_fips: '21', leaid: '2102100' },
+    { key: 'hickman_county', name: 'Hickman County Schools', county: 'Hickman', state: 'KY', state_fips: '21', leaid: '2102790' },
+    { key: 'ghost_district', name: 'Ghost Unified Schools', county: 'Ghost', state: 'KY', state_fips: '21', leaid: '2199999' },
+  ];
+  const cfg3 = {
+    ...sampleCfg,
+    counties: counties3,
+    comparisons: [
+      { key: 'kentucky', name: 'Kentucky', series: 'LAUST210000000000003' },
+      { key: 'us', name: 'U.S.', csv_name: 'United States', series: 'LNU04000000', dash: '6 4' },
+    ],
+    school_districts: districts3,
+    sources: { bls_laus: true, bls_qcew: true, census_lodes: true, census_popest: true, census_acs: true, ccd_schools: true },
+    sections: ['workforce', 'history', 'jobs', 'commuting', 'population', 'demographics', 'schools'],
+  };
+
+  const fQcew = readFileSync(new URL('./fixtures/qcew-21075-2026q2-recorded.csv', import.meta.url), 'utf8');
+  const hQcew = readFileSync(new URL('./fixtures/qcew-21105-2026q2-recorded.csv', import.meta.url), 'utf8');
+  const mainGz = readFileSync(new URL('./fixtures/lodes-ky-main-2024-recorded-excerpt.csv.gz', import.meta.url));
+  const auxGz = readFileSync(new URL('./fixtures/lodes-ky-aux-2024-recorded-excerpt.csv.gz', import.meta.url));
+  const countyTxt = readFileSync(new URL('./fixtures/national-county-2020-recorded-excerpt.txt', import.meta.url), 'utf8');
+  const popBuf = readFileSync(new URL('./fixtures/popest-2025-recorded-excerpt.csv', import.meta.url));
+
+  const annual = (vals) => vals.map((v, i) => obs(String(2020 + i), 'M13', v));
+  const blsRaw = {
+    [lausSeriesId('21075', '03')]: [obs('2026', 'M11', 4.8), ...annual([5.6, 4.5, 4.1, 4.5, 5.0, 4.8])],
+    [lausSeriesId('21075', '04')]: [obs('2026', 'M11', 120)],
+    [lausSeriesId('21075', '05')]: [obs('2026', 'M11', 2380)],
+    [lausSeriesId('21075', '06')]: [obs('2026', 'M11', 2500)],
+    [lausSeriesId('21105', '03')]: [obs('2026', 'M11', 4.5), ...annual([5.1, 4.1, 4.1, 4.3, 4.8, 4.5])],
+    [lausSeriesId('21105', '04')]: [obs('2026', 'M11', 81)],
+    [lausSeriesId('21105', '05')]: [obs('2026', 'M11', 1719)],
+    [lausSeriesId('21105', '06')]: [obs('2026', 'M11', 1800)],
+    LAUST210000000000003: annual([6.5, 4.4, 4.0, 4.2, 4.8, 4.6]),
+    LNU04000000: annual([8.1, 5.3, 3.6, 3.6, 4.0, 4.3]),
+  };
+  const baseVars = {
+    B01003_001E: { label: 'Estimate!!Total', concept: 'Total Population' },
+    B01002_001E: { label: 'Estimate!!Median age --!!Total:', concept: 'Median Age' },
+    B19013_001E: { label: 'Estimate!!Median household income in the past 12 months (in 2024 inflation-adjusted dollars)', concept: 'Income' },
+    B19301_001E: { label: 'Estimate!!Per capita income in the past 12 months (in 2024 inflation-adjusted dollars)', concept: 'Income' },
+    B25077_001E: { label: 'Estimate!!Median value (dollars)', concept: 'Housing' },
+    B17001_001E: { label: 'Estimate!!Total:', concept: 'Poverty Status in the Past 12 Months by Sex by Age' },
+    B17001_002E: { label: 'Estimate!!Total:!!Income in the past 12 months below poverty level:', concept: 'Poverty' },
+  };
+  const subjVars = {
+    S1501_C02_014E: { label: 'Estimate!!Percent!!AGE BY EDUCATIONAL ATTAINMENT!!Population 25 years and over!!High school graduate or higher' },
+    S1501_C02_015E: { label: "Estimate!!Percent!!AGE BY EDUCATIONAL ATTAINMENT!!Population 25 years and over!!Bachelor's degree or higher" },
+  };
+  const censusBaseRows = [
+    ['NAME', 'B01003_001E', 'B01002_001E', 'B19013_001E', 'B19301_001E', 'B25077_001E', 'B17001_001E', 'B17001_002E', 'state', 'county'],
+    ['Fulton County, Kentucky', '6409', '40.9', '38217', '21434', '79100', '6000', '1356', '21', '075'],
+    ['Hickman County, Kentucky', '4439', '45.2', '60867', '32313', '115700', '4200', '861', '21', '105'],
+  ];
+  const censusSubjRows = [
+    ['NAME', 'S1501_C02_014E', 'S1501_C02_015E', 'state', 'county'],
+    ['Fulton County, Kentucky', '85.9', '16.1', '21', '075'],
+    ['Hickman County, Kentucky', '85.6', '15.1', '21', '105'],
+  ];
+
+  const origFetch = globalThis.fetch;
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'twky-h1-'));
+  try {
+    globalThis.fetch = async (url, opts = {}) => {
+      const u = String(url);
+      const method = opts.method || 'GET';
+      if (u.includes('api.bls.gov')) {
+        const body = JSON.parse(opts.body);
+        const series = body.seriesid.filter((id) => blsRaw[id]).map((id) => ({ seriesID: id, data: blsRaw[id] }));
+        const msg = body.seriesid.some((id) => id.includes('21999'))
+          ? ['Series does not exist for Series LAUCN219990000000003']
+          : [];
+        return new Response(JSON.stringify({ status: 'REQUEST_SUCCEEDED', message: msg, Results: { series } }), { status: 200 });
+      }
+      if (u.includes('data.bls.gov/cew/')) {
+        if (u.includes('/2026/2/area/21075.csv')) return new Response(fQcew, { status: 200 });
+        if (u.includes('/2026/2/area/21105.csv')) return new Response(hQcew, { status: 200 });
+        return new Response('not found', { status: 404 });
+      }
+      if (u.includes('national_county2020.txt')) return new Response(countyTxt, { status: 200 });
+      if (u.includes('lodes/LODES8/ky/od/ky_od_')) {
+        if (!u.includes('_2024.csv.gz')) return new Response('not found', { status: 404 });
+        if (method === 'HEAD') return new Response(null, { status: 200 });
+        const buf = u.includes('_main_') ? mainGz : auxGz;
+        return new Response(buf, { status: 200, headers: { 'Content-Length': String(buf.byteLength) } });
+      }
+      if (u.includes('popest/datasets/2020-2025/')) {
+        return new Response(popBuf, { status: 200, headers: { 'Content-Length': String(popBuf.byteLength) } });
+      }
+      if (u.includes('popest/datasets/')) return new Response('not found', { status: 404 });
+      if (u === 'https://api.census.gov/data.json') {
+        return new Response(JSON.stringify({
+          dataset: [
+            { c_dataset: ['acs', 'acs5'], c_vintage: 2024 },
+            { c_dataset: ['acs', 'acs5', 'subject'], c_vintage: 2024 },
+          ],
+        }), { status: 200 });
+      }
+      if (u.includes('/acs/acs5/variables.json')) return new Response(JSON.stringify({ variables: baseVars }), { status: 200 });
+      if (u.includes('/acs/acs5/subject/variables.json')) return new Response(JSON.stringify({ variables: subjVars }), { status: 200 });
+      if (u.includes('/acs/acs5/subject?')) return new Response(JSON.stringify(censusSubjRows), { status: 200 });
+      if (u.includes('/acs/acs5?')) return new Response(JSON.stringify(censusBaseRows), { status: 200 });
+      if (u.includes('educationdata.urban.org')) {
+        if (u.includes('/2024/')) {
+          return new Response(JSON.stringify({
+            results: [
+              { year: 2024, leaid: '2102100', enrollment: 611, teachers_total_fte: 45 },
+              { year: 2024, leaid: '2102790', enrollment: 759, teachers_total_fte: 55 },
+            ],
+          }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ results: [] }), { status: 200 });
+      }
+      return new Response('not found', { status: 404 });
+    };
+
+    // Case 1: Missing county/district with NO prior figures -> healthy counties/districts update fresh across ALL 6 sources; ghost absent; exit 2 with named errors.
+    const dataFile = path.join(dir, 'data.json');
+    const errs1 = [];
+    const r1 = await runRefresh({
+      config: cfg3,
+      dataFile,
+      env: { BLS_API_KEY: 'FAKE_BLS', CENSUS_API_KEY: 'FAKE_CENSUS' },
+      now: new Date('2026-12-30T12:00:00Z'),
+      log: () => {},
+      error: (m) => errs1.push(String(m)),
+    });
+    assert.equal(r1.exitCode, 2, `Expected exit 2 for missing county/district, got ${r1.exitCode} (errors: ${r1.errors?.join('; ')})`);
+    assert.equal(r1.metrics['fulton.labor_force'].value, 2500);
+    assert.equal(r1.metrics['fulton.labor_force'].stale, false);
+    assert.equal(r1.metrics['hickman.qcew_jobs'].value, 948);
+    assert.equal(r1.metrics['hickman.qcew_jobs'].stale, false);
+    assert.equal(r1.metrics['fulton.lodes_jobs_total'].value, 2120);
+    assert.equal(r1.metrics['fulton.lodes_jobs_total'].stale, false);
+    assert.equal(r1.metrics['hickman.popest.2025'].value, 4372);
+    assert.equal(r1.metrics['hickman.popest.2025'].stale, false);
+    assert.equal(r1.metrics['fulton.population'].value, 6409);
+    assert.equal(r1.metrics['fulton.population'].stale, false);
+    assert.equal(r1.metrics['schools.fulton_county.enrollment'].value, 611);
+    assert.equal(r1.metrics['schools.fulton_county.enrollment'].stale, false);
+    // Ghost entity has no figures (never 0 or blank)
+    assert.equal(r1.metrics['ghost.labor_force'], undefined);
+    assert.equal(r1.metrics['ghost.qcew_jobs'], undefined);
+    assert.equal(r1.metrics['ghost.lodes_jobs_total'], undefined);
+    assert.equal(r1.metrics['ghost.popest.2025'], undefined);
+    assert.equal(r1.metrics['ghost.population'], undefined);
+    assert.equal(r1.metrics['schools.ghost_district.enrollment'], undefined);
+    // All 6 missing-entity warnings are named in errors
+    assert.ok(r1.errors.some((e) => /Ghost County.*21999/.test(e)), `Expected Ghost County named in errors: ${r1.errors}`);
+    assert.ok(r1.errors.some((e) => /Ghost Unified Schools.*2199999/.test(e)), `Expected Ghost Unified Schools named in errors: ${r1.errors}`);
+
+    // Case 2: Missing county/district WITH prior figures -> prior ghost figures kept marked stale:true while healthy ones stay fresh!
+    const seeded = JSON.parse(readFileSync(dataFile, 'utf8'));
+    seeded.metrics['ghost.labor_force'] = { ...seeded.metrics['hickman.labor_force'], value: 900, stale: false };
+    seeded.metrics['ghost.qcew_jobs'] = { ...seeded.metrics['hickman.qcew_jobs'], value: 400, stale: false };
+    seeded.metrics['ghost.lodes_jobs_total'] = { ...seeded.metrics['hickman.lodes_jobs_total'], value: 410, stale: false };
+    seeded.metrics['ghost.popest.2025'] = { ...seeded.metrics['hickman.popest.2025'], value: 1500, stale: false };
+    seeded.metrics['ghost.population'] = { ...seeded.metrics['hickman.population'], value: 1520, stale: false };
+    seeded.metrics['schools.ghost_district.enrollment'] = { ...seeded.metrics['schools.hickman_county.enrollment'], value: 220, stale: false };
+    writeFileSync(dataFile, JSON.stringify(seeded, null, 2));
+
+    const r2 = await runRefresh({
+      config: cfg3,
+      dataFile,
+      env: { BLS_API_KEY: 'FAKE_BLS', CENSUS_API_KEY: 'FAKE_CENSUS' },
+      now: new Date('2026-12-30T13:00:00Z'),
+      log: () => {},
+      error: () => {},
+    });
+    assert.equal(r2.exitCode, 2);
+    assert.equal(r2.metrics['fulton.labor_force'].stale, false);
+    assert.equal(r2.metrics['fulton.qcew_jobs'].stale, false);
+    assert.equal(r2.metrics['fulton.lodes_jobs_total'].stale, false);
+    assert.equal(r2.metrics['fulton.popest.2025'].stale, false);
+    assert.equal(r2.metrics['fulton.population'].stale, false);
+    assert.equal(r2.metrics['schools.fulton_county.enrollment'].stale, false);
+    assert.equal(r2.metrics['ghost.labor_force'].stale, true);
+    assert.equal(r2.metrics['ghost.labor_force'].value, 900);
+    assert.equal(r2.metrics['ghost.qcew_jobs'].stale, true);
+    assert.equal(r2.metrics['ghost.lodes_jobs_total'].stale, true);
+    assert.equal(r2.metrics['ghost.popest.2025'].stale, true);
+    assert.equal(r2.metrics['ghost.population'].stale, true);
+    assert.equal(r2.metrics['schools.ghost_district.enrollment'].stale, true);
+
+    // Case 3: ALL counties/districts missing -> every source fails completely -> exit 1 when no prior exists.
+    const allGhostCfg = {
+      ...cfg3,
+      counties: [{ key: 'ghost', name: 'Ghost County', short_name: 'Ghost Co.', state: 'KY', fips: '21999' }],
+      school_districts: [{ key: 'ghost_district', name: 'Ghost Unified Schools', county: 'Ghost', state: 'KY', state_fips: '21', leaid: '2199999' }],
+    };
+    const r3 = await runRefresh({
+      config: allGhostCfg,
+      dataFile: path.join(dir, 'empty-all-ghost.json'),
+      env: { BLS_API_KEY: 'FAKE_BLS', CENSUS_API_KEY: 'FAKE_CENSUS' },
+      now: new Date('2026-12-30T13:00:00Z'),
+      log: () => {},
+      error: () => {},
+    });
+    assert.equal(r3.exitCode, 1, 'When every county and district is missing and no prior exists, refresh must exit 1');
+    assert.equal(r3.wrote, false);
+  } finally {
+    globalThis.fetch = origFetch;
+    rmSync(dir, { recursive: true, force: true });
   }
 });
