@@ -73,7 +73,6 @@ export async function fetchSchools(
 
       const byLeaid = new Map(results.map((r) => [String(r.leaid), r]));
       const stateMissing = [];
-      let stateMatched = 0;
       for (const d of stateDistricts) {
         const r = byLeaid.get(d.leaid);
         const enrollment = r ? parsePositiveNum(r.enrollment) : null;
@@ -86,22 +85,24 @@ export async function fetchSchools(
           });
           continue;
         }
-        stateMatched++;
         Object.assign(allMetrics, buildSchoolMetrics(d.key, {
           year: Number(r.year) || y,
           enrollment,
           teachers_total_fte: teachers,
         }));
       }
-      if (stateMatched === 0) {
-        throw new Error(stateMissing[0]?.reason || `Schools: none of the configured districts in state ${stateFips} had enrollment/teacher data in ${y}`);
-      }
       missing.push(...stateMissing);
       found = true;
       break;
     }
     if (!found) {
-      throw new Error(`Schools: no populated state directory found for state ${stateFips} in the last 6 years`);
+      for (const d of stateDistricts) {
+        missing.push({
+          keyPrefix: `schools.${d.key}.`,
+          label: `${d.name} (${d.leaid})`,
+          reason: `Schools: no populated state directory found for state ${stateFips} in the last 6 years`,
+        });
+      }
     }
   }
   if (Object.keys(allMetrics).length === 0) {

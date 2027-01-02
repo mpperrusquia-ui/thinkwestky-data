@@ -159,11 +159,13 @@ export async function fetchQcew(
   let foundYear = null;
   let foundQtr = null;
   const prefetchedCsvByFips = new Map();
+  let notFoundInFoundQuarter = new Set();
 
-  // Probe the newest published quarter using the first county; if it 404s on every
-  // quarter (e.g. an invalid or missing county code), fall back to subsequent counties.
-  for (const probeCounty of counties) {
-    for (const { year, qtr } of quarters) {
+  // Probe newest quarter first across ALL configured counties so a single county
+  // lacking the newest quarter never forces every other county back to an older quarter.
+  for (const { year, qtr } of quarters) {
+    const missingThisQuarter = new Set();
+    for (const probeCounty of counties) {
       const remaining = deadline - Date.now();
       if (remaining <= 0) throw new Error(`QCEW: exceeded total time budget (${totalBudgetMs}ms)`);
       try {
@@ -176,9 +178,13 @@ export async function fetchQcew(
         foundYear = year;
         foundQtr = qtr;
         prefetchedCsvByFips.set(probeCounty.fips, res.body.toString('utf8'));
+        notFoundInFoundQuarter = missingThisQuarter;
         break;
       } catch (err) {
-        if (err.status === 404) continue; // Unpublished quarter or missing county
+        if (err.status === 404) {
+          missingThisQuarter.add(probeCounty.fips);
+          continue; // Unpublished quarter or missing county
+        }
         throw err;
       }
     }
@@ -192,6 +198,14 @@ export async function fetchQcew(
   const out = {};
   const missing = [];
   for (const c of counties) {
+    if (notFoundInFoundQuarter.has(c.fips)) {
+      missing.push({
+        keyPrefix: `${c.key}.`,
+        label: `${c.name} (${c.fips})`,
+        reason: `QCEW: county ${c.name} (${c.fips}) missing (HTTP 404) for ${foundYear}-Q${foundQtr}`,
+      });
+      continue;
+    }
     let csvText = prefetchedCsvByFips.get(c.fips);
     if (csvText == null) {
       const remaining = deadline - Date.now();

@@ -2864,3 +2864,183 @@ test('J3: docs/UPDATING-THE-BASE.md rolls back BASE_VERSION without reverting mo
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('J4: QCEW picks newest quarter any county has (even when first county lacks it) and multi-state Schools isolates a state whose districts are all missing while still failing on download errors', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'twky-j4-'));
+  const origFetch = globalThis.fetch;
+  try {
+    const fQcewQ2 = readFileSync(new URL('./fixtures/qcew-21075-2026q2-recorded.csv', import.meta.url), 'utf8');
+    const hQcewQ2 = readFileSync(new URL('./fixtures/qcew-21105-2026q2-recorded.csv', import.meta.url), 'utf8');
+    const fQcewQ1 = fQcewQ2.replace(/,"2026","2",/g, ',"2026","1",');
+
+    // --- Part A: QCEW where FIRST county (21075) 404s on 2026-Q2 (but has 2026-Q1), while SECOND county (21105) has 2026-Q2 ---
+    const qcewCfg = normalizeConfig({
+      id: 'j4-qcew',
+      counties: [
+        { key: 'fulton', name: 'Fulton County', short_name: 'Fulton Co.', state: 'KY', fips: '21075' },
+        { key: 'hickman', name: 'Hickman County', short_name: 'Hickman Co.', state: 'KY', fips: '21105' },
+      ],
+      comparisons: [],
+      school_districts: [],
+      sources: { bls_laus: false, bls_qcew: true, census_lodes: false, census_popest: false, census_acs: false, ccd_schools: false },
+      sections: ['jobs'],
+      page: { title: 'J4 QCEW', heading: 'J4 QCEW', description: 'J4', lede: 'J4' },
+    });
+
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.includes('/2026/2/area/21105.csv')) return new Response(hQcewQ2, { status: 200 });
+      if (u.includes('/2026/1/area/21075.csv')) return new Response(fQcewQ1, { status: 200 });
+      return new Response('not found', { status: 404 });
+    };
+
+    // A1: Without saved figures -> must pick 2026-Q2, update hickman fresh, keep fulton absent, exit 2
+    const qcewFile = path.join(dir, 'qcew-no-saved.json');
+    const qa1 = await runRefresh({
+      config: qcewCfg,
+      dataFile: qcewFile,
+      env: {},
+      now: new Date('2026-12-30T12:00:00Z'),
+      log: () => {},
+      error: () => {},
+    });
+    assert.equal(qa1.exitCode, 2, `Expected exit 2 when first county lacks newest QCEW quarter, got ${qa1.exitCode}`);
+    assert.equal(qa1.metrics['hickman.qcew_jobs']?.period, '2026-Q2', 'Second county must update to 2026-Q2');
+    assert.equal(qa1.metrics['hickman.qcew_jobs']?.value, 948);
+    assert.equal(qa1.metrics['hickman.qcew_jobs']?.stale, false);
+    assert.equal(qa1.metrics['fulton.qcew_jobs'], undefined, 'First county missing 2026-Q2 must stay absent (not fall back to Q1)');
+
+    // A2: With saved 2026-Q2 figures for BOTH counties -> hickman stays fresh at 2026-Q2, ONLY fulton goes stale (not all 69 figures!)
+    const seededQcew = {
+      generated: '2026-12-05T12:00:00Z',
+      last_checked: '2026-12-05T12:00:00Z',
+      metrics: {
+        ...parseQcewCsv(fQcewQ2, qcewCfg.counties[0], 2026, 2),
+        ...parseQcewCsv(hQcewQ2, qcewCfg.counties[1], 2026, 2),
+      },
+    };
+    const qcewSavedFile = path.join(dir, 'qcew-saved.json');
+    writeFileSync(qcewSavedFile, JSON.stringify(seededQcew, null, 2));
+    const qa2 = await runRefresh({
+      config: qcewCfg,
+      dataFile: qcewSavedFile,
+      env: {},
+      now: new Date('2026-12-30T13:00:00Z'),
+      log: () => {},
+      error: () => {},
+    });
+    assert.equal(qa2.exitCode, 2);
+    assert.equal(qa2.metrics['hickman.qcew_jobs']?.stale, false, 'Hickman 2026-Q2 must remain fresh when Fulton lacks 2026-Q2');
+    assert.equal(qa2.metrics['hickman.qcew_jobs']?.period, '2026-Q2');
+    assert.equal(qa2.metrics['fulton.qcew_jobs']?.stale, true, 'Fulton saved 2026-Q2 must be kept and marked stale');
+    assert.equal(qa2.metrics['fulton.qcew_jobs']?.value, 2284);
+
+    // --- Part B: Two-state Schools where ALL districts in state 21 are missing, while state 47 succeeds ---
+    const schoolsCfg = normalizeConfig({
+      id: 'j4-schools',
+      counties: [
+        { key: 'fulton_ky', name: 'Fulton County', short_name: 'Fulton KY', state: 'KY', fips: '21075' },
+        { key: 'obion_tn', name: 'Obion County', short_name: 'Obion TN', state: 'TN', fips: '47131' },
+      ],
+      comparisons: [],
+      school_districts: [
+        { key: 'ky_dist', name: 'Missing KY District', county: 'Fulton', state: 'KY', state_fips: '21', leaid: '2102100' },
+        { key: 'tn_dist', name: 'Present TN District', county: 'Obion', state: 'TN', state_fips: '47', leaid: '4703240' },
+      ],
+      sources: { bls_laus: false, bls_qcew: false, census_lodes: false, census_popest: false, census_acs: false, ccd_schools: true },
+      sections: ['schools'],
+      page: { title: 'J4 Schools', heading: 'J4 Schools', description: 'J4', lede: 'J4' },
+    });
+
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.includes('/2024/?fips=21')) {
+        // Populated KY directory containing other districts, but NONE of our configured KY districts
+        return new Response(JSON.stringify({
+          results: [{ year: 2024, leaid: '2199001', enrollment: 1000, teachers_total_fte: 70 }],
+        }), { status: 200 });
+      }
+      if (u.includes('/2024/?fips=47')) {
+        return new Response(JSON.stringify({
+          results: [{ year: 2024, leaid: '4703240', enrollment: 3100, teachers_total_fte: 200 }],
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ results: [] }), { status: 200 });
+    };
+
+    // B1: Without saved figures -> TN district updates fresh, KY district absent, exit 2
+    const schoolsFile = path.join(dir, 'schools-no-saved.json');
+    const sb1 = await runRefresh({
+      config: schoolsCfg,
+      dataFile: schoolsFile,
+      env: {},
+      now: new Date('2026-12-30T12:00:00Z'),
+      log: () => {},
+      error: () => {},
+    });
+    assert.equal(sb1.exitCode, 2, `Expected exit 2 when one state's districts are all missing, got ${sb1.exitCode}`);
+    assert.equal(sb1.metrics['schools.tn_dist.enrollment']?.value, 3100);
+    assert.equal(sb1.metrics['schools.tn_dist.enrollment']?.stale, false);
+    assert.equal(sb1.metrics['schools.ky_dist.enrollment'], undefined);
+
+    // B2: With saved figures for BOTH states -> TN updates fresh, KY kept stale, exit 2
+    const seededSchools = {
+      generated: '2026-12-05T12:00:00Z',
+      last_checked: '2026-12-05T12:00:00Z',
+      metrics: {
+        ...buildSchoolMetrics('ky_dist', { year: 2023, enrollment: 611, teachers_total_fte: 45 }),
+        ...buildSchoolMetrics('tn_dist', { year: 2023, enrollment: 3050, teachers_total_fte: 198 }),
+      },
+    };
+    const schoolsSavedFile = path.join(dir, 'schools-saved.json');
+    writeFileSync(schoolsSavedFile, JSON.stringify(seededSchools, null, 2));
+    const sb2 = await runRefresh({
+      config: schoolsCfg,
+      dataFile: schoolsSavedFile,
+      env: {},
+      now: new Date('2026-12-30T13:00:00Z'),
+      log: () => {},
+      error: () => {},
+    });
+    assert.equal(sb2.exitCode, 2);
+    assert.equal(sb2.metrics['schools.tn_dist.enrollment']?.value, 3100);
+    assert.equal(sb2.metrics['schools.tn_dist.enrollment']?.period, '2024-25');
+    assert.equal(sb2.metrics['schools.tn_dist.enrollment']?.stale, false);
+    assert.equal(sb2.metrics['schools.ky_dist.enrollment']?.value, 611);
+    assert.equal(sb2.metrics['schools.ky_dist.enrollment']?.stale, true);
+
+    // B3: If BOTH states have zero configured districts found -> source must fail (exit 1 when no saved data)
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.includes('/2024/')) {
+        return new Response(JSON.stringify({
+          results: [{ year: 2024, leaid: '9999999', enrollment: 500, teachers_total_fte: 40 }],
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ results: [] }), { status: 200 });
+    };
+    await assert.rejects(
+      () => _fetchSchools(schoolsCfg.school_districts, 2026, { retryDelayMs: 0 }),
+      /missing enrollment\/teacher data|no configured district/i,
+    );
+
+    // B4: A failed download (HTTP 500) in one state MUST still fail the whole school source!
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.includes('fips=21')) return new Response('server error', { status: 500 });
+      if (u.includes('/2024/?fips=47')) {
+        return new Response(JSON.stringify({
+          results: [{ year: 2024, leaid: '4703240', enrollment: 3100, teachers_total_fte: 200 }],
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ results: [] }), { status: 200 });
+    };
+    await assert.rejects(
+      () => _fetchSchools(schoolsCfg.school_districts, 2026, { retries: 0, retryDelayMs: 0 }),
+      /HTTP 500/,
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
